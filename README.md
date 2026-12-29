@@ -3,8 +3,6 @@
 </p>
 
 <p align="center">
-  Well met, traveler. I'm <strong>Pardofelis</strong> (<code>Pardofel1s</code>) — a builder who learns by shipping.<br>
-  I turn ideas into working software: AI-assisted security tools, Laravel web apps, and retro games.
 </p>
 
 <p align="center">
