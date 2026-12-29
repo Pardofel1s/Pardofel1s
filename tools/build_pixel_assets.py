@@ -8,6 +8,7 @@ so the SVGs stay crisp inside GitHub READMEs and do not depend on web fonts.
 from __future__ import annotations
 
 import html
+import math
 import random
 from pathlib import Path
 
@@ -242,20 +243,12 @@ def svg_document(
 
 
 # ---------------------------------------------------------------------------
-# Hero banner
+# Hero banner: "The Pixel Knighthood" autumn forest scene (400x150 @ 4x)
 # ---------------------------------------------------------------------------
 
-BANNER_W, BANNER_H, BANNER_SCALE = 320, 112, 5
-
-SKY_STOPS = [
-    (0, "#050814"),
-    (24, "#090d26"),
-    (46, "#11173c"),
-    (66, "#1c2354"),
-    (82, "#332b67"),
-    (94, "#563a70"),
-    (104, "#6d4169"),
-]
+BANNER_W, BANNER_H, BANNER_SCALE = 400, 150, 4
+W, H, SCALE = BANNER_W, BANNER_H, BANNER_SCALE
+MOON_CX, MOON_CY, MOON_R = 116, 41, 19
 
 BAYER4 = [
     [0, 8, 2, 10],
@@ -279,916 +272,1526 @@ def mix(c1: str, c2: str, t: float) -> str:
     return rgb_to_hex(tuple(a[i] + (b[i] - a[i]) * t for i in range(3)))
 
 
-def sky_color(x: int, y: int) -> str:
+def bayer(x: int, y: int) -> float:
+    return (BAYER4[y % 4][x % 4] + 0.5) / 16.0
+
+
+def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, v))
+
+
+def quant(color: str, step: int = 4) -> str:
+    r, g, b = hex_to_rgb(color)
+    return "#%02x%02x%02x" % tuple(min(255, round(v / step) * step) for v in (r, g, b))
+
+
+def hash01(x: int, y: int, seed: int = 0) -> float:
+    n = (x * 374761393 + y * 668265263 + seed * 2246822519) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    n = n ^ (n >> 16)
+    return (n & 0xFFFFFF) / float(0xFFFFFF)
+
+
+# ---------------------------------------------------------------------------
+# Sky
+# ---------------------------------------------------------------------------
+
+SKY_STOPS = [
+    (0, "#060a1b"),
+    (14, "#0a1230"),
+    (30, "#101c44"),
+    (48, "#172755"),
+    (66, "#1e3060"),
+    (82, "#243864"),
+    (94, "#293a60"),
+    (106, "#293453"),
+    (118, "#222a43"),
+    (132, "#1a2034"),
+    (150, "#121626"),
+]
+
+
+def sky_base(x: int, y: int) -> str:
     for i in range(len(SKY_STOPS) - 1):
         y0, c0 = SKY_STOPS[i]
         y1, c1 = SKY_STOPS[i + 1]
         if y0 <= y < y1:
             t = (y - y0) / (y1 - y0)
-            threshold = (BAYER4[y % 4][x % 4] + 0.5) / 16.0
-            return c1 if t > threshold else c0
+            return c1 if t > bayer(x, y) else c0
     return SKY_STOPS[-1][1]
 
 
-def draw_background(grid: Grid) -> None:
-    for y in range(grid.height):
-        for x in range(grid.width):
-            grid.set(x, y, sky_color(x, y))
-
-
-def draw_moon(grid: Grid, cx: int = 91, cy: int = 28, r: int = 11) -> None:
-    # Dithered halo
-    for y in range(cy - r - 6, cy + r + 7):
-        for x in range(cx - r - 6, cx + r + 7):
-            d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-            if r + 0.4 <= d <= r + 2.6:
-                if (x + y) % 2 == 0:
-                    grid.set(x, y, mix(sky_color(x, y), "#8b78c8", 0.22))
-            elif r + 2.6 < d <= r + 4.2:
-                if (x % 2 == 0) and (y % 2 == 0):
-                    grid.set(x, y, mix(sky_color(x, y), "#7566b5", 0.16))
-            elif r + 4.2 < d <= r + 5.6:
-                if (x + y) % 3 == 0 and x % 2 == 0:
-                    grid.set(x, y, mix(sky_color(x, y), "#665aa5", 0.10))
-
-    # Moon body
-    for y in range(cy - r, cy + r + 1):
-        for x in range(cx - r, cx + r + 1):
-            d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-            if d <= r:
-                col = "#ffe9ae"
-                # rim shading on lower-right and soft highlight on upper-left
-                dx, dy = x - cx, y - cy
-                if d > r - 1.25 and (dx * 0.65 + dy * 0.75) > 1.0:
-                    col = "#dca962"
-                elif d > r - 1.25 and (dx * 0.65 + dy * 0.75) < -3.0:
-                    col = "#fff5d4"
-                grid.set(x, y, col)
-
-    # Craters (subtle warm tones)
-    craters = [
-        (-4, -4, 2, "#e7c27d"),
-        (3, -5, 1, "#e5bd78"),
-        (4, 2, 2, "#dfb36c"),
-        (-3, 4, 2, "#e3ba75"),
-        (0, 0, 1, "#e8c581"),
-        (-6, 1, 1, "#e5bd78"),
-    ]
-    for dx, dy, cr, col in craters:
-        for y in range(cy + dy - cr, cy + dy + cr + 1):
-            for x in range(cx + dx - cr, cx + dx + cr + 1):
-                if (x - cx - dx) ** 2 + (y - cy - dy) ** 2 <= cr * cr + 0.4:
-                    if ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 <= r - 1.4:
-                        grid.set(x, y, col)
-        if cr >= 2:
-            grid.set(cx + dx + 1, cy + dy + 1, "#d3a15c")
-
-
-def draw_mountains(grid: Grid) -> None:
-    far_peaks = [
-        (6, 71, 0.56),
-        (31, 79, 0.46),
-        (56, 72, 0.50),
-        (116, 79, 0.52),
-        (149, 75, 0.47),
-        (183, 82, 0.54),
-        (228, 78, 0.48),
-        (272, 74, 0.46),
-        (308, 80, 0.58),
-    ]
-    far_base = 95
-    far_fill = "#181b45"
-    snow_hi = "#6872ab"
-    snow_lo = "#4b568e"
-    for x in range(BANNER_W):
-        top = far_base
-        peak_y = far_base
-        for px, py, slope in far_peaks:
-            val = py + abs(x - px) * slope
-            if val < top:
-                top = int(round(val))
-                peak_y = py
-        if top >= far_base:
-            continue
-        snow_depth = 0
-        if top < 86:
-            snow_depth = max(0, 3 - abs(x % 7 - 3) // 2)
-        for y in range(top, far_base + 1):
-            if y == far_base:
-                col = "#151840"
-            elif y - top <= snow_depth:
-                left_face = top < peak_y + 4 and (x <= next((px for px, py, _ in far_peaks if abs(x - px) <= 1), x))
-                col = snow_hi if (x + y) % 5 != 0 else snow_lo
-            else:
-                col = far_fill
-            grid.set(x, y, col)
-
-    near_peaks = [
-        (18, 86, 0.48),
-        (48, 83, 0.50),
-        (90, 88, 0.42),
-        (130, 84, 0.52),
-        (168, 88, 0.44),
-        (212, 84, 0.48),
-        (254, 88, 0.42),
-        (296, 85, 0.50),
-    ]
-    near_base = 96
-    for x in range(BANNER_W):
-        top = near_base
-        for px, py, slope in near_peaks:
-            val = py + abs(x - px) * slope
-            if val < top:
-                top = int(round(val))
-        for y in range(top, near_base):
-            if y == top:
-                col = "#222750"
-            elif y == top + 1:
-                col = "#1a1e44"
-            else:
-                col = "#10132e"
-            grid.set(x, y, col)
-
-
-def draw_castle(grid: Grid) -> None:
-    wall = "#0c1027"
-    wall_hi = "#1b2144"
-    wall_lo = "#070916"
-    roof = "#272956"
-    roof_hi = "#414482"
-    roof_lo = "#171a3d"
-    roof2 = "#30265f"
-    roof2_hi = "#57458f"
-    pole = "#d2a251"
-    flag = "#b92b44"
-    flag_hi = "#ef5160"
-    window = "#ffcf62"
-    window_hi = "#ffe89a"
-    window_glow = "#9b6c2e"
-
-    def tower_body(x0: int, x1: int, y0: int, y1: int, base: str = wall) -> None:
-        grid.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, base)
-        grid.vline(x0, y0, y1, wall_hi)
-        grid.vline(x1, y0, y1, wall_lo)
-        # stone flecks
-        for yy in range(y0 + 3, y1, 6):
-            grid.set(x0 + 2, yy, wall_hi)
-            grid.set(x1 - 2, yy + 2, wall_lo)
-
-    def roof_triangle(apex_x: int, apex_y: int, half: int, base_y: int, base: str, hi: str, lo: str) -> None:
-        for y in range(apex_y, base_y + 1):
-            t = (y - apex_y) / max(1, base_y - apex_y)
-            h = round(half * t)
-            for x in range(apex_x - h, apex_x + h + 1):
-                if x < apex_x - h + 1:
-                    col = hi
-                elif x > apex_x + h - 1:
-                    col = lo
-                else:
-                    col = base
-                grid.set(x, y, col)
-        # roof shingle accents
-        for y in range(apex_y + 3, base_y, 3):
-            t = (y - apex_y) / max(1, base_y - apex_y)
-            h = round(half * t)
-            if h > 2:
-                grid.set(apex_x - h // 2, y, hi)
-                grid.set(apex_x + max(1, h // 2), y, lo)
-
-    # Back wall and side crenellations
-    grid.rect(80, 83, 23, 15, wall_lo)
-    for bx in (81, 84, 97, 100):
-        grid.rect(bx, 80, 2, 3, wall_lo)
-        grid.set(bx, 80, wall_hi)
-
-    # Left tower
-    tower_body(72, 80, 68, 97)
-    roof_triangle(76, 56, 7, 67, roof, roof_hi, roof_lo)
-    grid.rect(72, 67, 9, 1, wall_lo)
-    # Right tower
-    tower_body(102, 109, 72, 97, "#0b0f25")
-    roof_triangle(105, 61, 6, 71, roof2, roof2_hi, "#1d173f")
-    grid.rect(102, 71, 8, 1, roof_lo)
-
-    # Central keep
-    tower_body(84, 99, 71, 97)
-    for bx in (84, 87, 90, 93, 96):
-        grid.rect(bx, 67, 2, 4, wall)
-        grid.set(bx, 67, wall_hi)
-    # Spire body and roof
-    tower_body(88, 95, 61, 97, "#0d1129")
-    roof_triangle(91, 46, 8, 61, roof, roof_hi, roof_lo)
-    grid.hline(61, 87, 96, wall_lo)
-
-    # Flagpole + waving crimson pennant
-    grid.vline(91, 39, 46, pole)
-    grid.set(91, 39, "#ffe08a")
-    grid.hline(41, 92, 99, flag)
-    grid.hline(42, 92, 99, flag_hi)
-    grid.hline(43, 92, 98, flag)
-    grid.hline(44, 92, 96, flag)
-    grid.set(99, 41, flag_hi)
-    grid.set(92, 42, flag_hi)
-
-    # Windows + halos
-    def glow_window(x: int, y: int, w: int, h: int, pointed: bool = False) -> None:
-        # dim pixels around the window give a readable glow on the dark stone
-        for yy in range(y - 1, y + h + 1):
-            for xx in range(x - 1, x + w + 1):
-                if grid.get(xx, yy) in (wall, wall_hi, wall_lo, "#0b0f25", "#0d1129"):
-                    grid.set(xx, yy, window_glow)
-        grid.rect(x, y, w, h, window)
-        grid.vline(x, y, y + h - 1, window_hi)
-        if w >= 2:
-            grid.hline(y + h - 1, x, x + w - 1, "#d99a43")
-        if pointed:
-            grid.set(x, y - 1, window_glow)
-
-    glow_window(90, 65, 2, 4, pointed=True)
-    glow_window(86, 75, 2, 5, pointed=True)
-    glow_window(96, 75, 2, 5, pointed=True)
-    glow_window(75, 74, 2, 5, pointed=True)
-    glow_window(104, 77, 2, 5, pointed=True)
-
-    # Small shield banner hanging above the gate
-    grid.rect(89, 72, 4, 6, "#7f1f35")
-    grid.rect(89, 72, 4, 1, "#e0aa4f")
-    grid.set(90, 74, "#ffd76a")
-    grid.set(91, 74, "#ffd76a")
-    grid.set(90, 75, "#ffd76a")
-    grid.set(91, 75, "#ffd76a")
-    grid.set(89, 78, wall_lo)
-    grid.set(92, 78, wall_lo)
-
-    # Gate
-    grid.rect(89, 90, 5, 8, "#060713")
-    grid.rect(90, 88, 3, 2, "#060713")
-    grid.set(90, 90, "#272a4d")
-    grid.set(92, 90, "#272a4d")
-    # Tiny steps in front
-    grid.hline(97, 88, 94, "#252b4b")
-    grid.hline(98, 87, 95, "#1b203c")
-
-    # Battlements accents on the central keep
-    for bx in (84, 87, 90, 93, 96):
-        grid.set(bx + 1, 67, wall_lo)
-        grid.set(bx, 70, wall_hi)
-
-
-def draw_ground(grid: Grid) -> None:
-    # base earth
-    grid.rect(0, 96, BANNER_W, BANNER_H - 96, "#0c1120")
-    # grass ridge line
-    for x in range(BANNER_W):
-        top = 96 - ((x * 7 + 3) % 5 == 0) - ((x * 11 + 1) % 17 == 0)
-        for y in range(96, 103):
-            if y < top:
-                continue
-            if y <= 99:
-                col = "#17352e" if (x + y) % 3 else "#214a3b"
-            else:
-                col = "#0d1922" if (x + y) % 2 else "#0b141d"
-            grid.set(x, y, col)
-    # occasional grass tufts
-    for tx in (4, 15, 29, 44, 60, 71, 86, 111, 128, 150, 177, 199, 223, 246, 271, 294, 313):
-        grid.set(tx, 95, "#2b5f4a")
-        grid.set(tx + 1, 94, "#3a7759")
-        grid.set(tx + 2, 95, "#1e473a")
-    # Cobblestone lower band
-    for y in range(102, BANNER_H):
-        row = y - 102
-        for x in range(BANNER_W):
-            band = row // 4
-            local_y = row % 4
-            offset = (band % 2) * 5
-            local_x = (x + offset) % 11
-            if local_y == 3 or local_x == 10:
-                col = "#070a14"
-            elif local_y == 0 and local_x == 1:
-                col = "#1e2a45"
-            elif (x * 3 + y * 5) % 13 == 0:
-                col = "#172139"
-            else:
-                col = "#0f1628" if (x + band) % 2 else "#0c1222"
-            grid.set(x, y, col)
-    # A darker vignette in the corners
-    for y in range(104, BANNER_H):
-        for x in range(BANNER_W):
-            if x < 14 or x > 305:
-                if (x + y) % 2 == 0:
-                    grid.set(x, y, "#070a14")
-
-
-def build_knight_sprite() -> list[list[str | None]]:
-    """Return a 30x42 original pixel knight with transparent cells as None."""
-
-    W, H = 30, 42
-    g: list[list[str | None]] = [[None] * W for _ in range(H)]
-
-    def fill(x0: int, y0: int, x1: int, y1: int, col: str) -> None:
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                if 0 <= x < W and 0 <= y < H:
-                    g[y][x] = col
-
-    def put(x: int, y: int, col: str) -> None:
-        if 0 <= x < W and 0 <= y < H:
-            g[y][x] = col
-
-    # Palette
-    o = "#080a14"
-    c = "#2a1c4a"
-    C = "#46307a"
-    h = "#3a1327"
-    r = "#a92239"
-    R = "#e44554"
-    d = "#232b46"
-    s = "#3e4b71"
-    S = "#6f80aa"
-    L = "#a8b9dc"
-    Wt = "#eef4ff"
-    k = "#090b16"
-    e = "#ffc65c"
-    gd = "#8e5b25"
-    G = "#dfa43a"
-    Y = "#ffe47a"
-    b = "#33201d"
-    B = "#5c3b2c"
-    w = "#222a42"
-    # Purple cape behind everything
-    cape_spans = {
-        15: (7, 20),
-        16: (6, 21),
-        17: (5, 22),
-        18: (5, 22),
-        19: (4, 23),
-        20: (4, 23),
-        21: (4, 23),
-        22: (3, 24),
-        23: (3, 24),
-        24: (3, 24),
-        25: (3, 24),
-        26: (2, 25),
-        27: (2, 25),
-        28: (2, 25),
-        29: (2, 25),
-        30: (2, 25),
-        31: (2, 25),
-        32: (1, 26),
-        33: (1, 26),
-        34: (1, 25),
-        35: (1, 25),
-        36: (1, 24),
-        37: (2, 23),
-        38: (3, 22),
-    }
-    for y, (x0, x1) in cape_spans.items():
-        fill(x0, y, x1, y, c)
-    # Cape folds and edge light
-    for y in range(20, 36):
-        put(1 if y >= 32 else 2, y, C)
-        put(2 if y >= 32 else 3, y, C) if y % 3 else None
-    for y in range(21, 37, 2):
-        put(24 if y < 32 else 23, y, C)
-    for y in (26, 27, 30, 31, 34, 35):
-        put(22, y, h)
-    for y in (25, 28, 31, 34):
-        put(4, y, h)
-    # Boots and legs
-    # left leg
-    fill(8, 31, 12, 39, s)
-    fill(8, 31, 10, 32, G)
-    put(9, 31, Y)
-    put(11, 32, gd)
-    for y in range(34, 40):
-        put(9, y, S)
-        put(10, y, L if y <= 37 else S)
-        put(12, y, d)
-    fill(7, 39, 13, 40, w)
-    put(7, 39, d)
-    put(8, 39, d)
-    put(7, 40, d)
-    # right leg
-    fill(16, 31, 20, 39, s)
-    fill(16, 31, 18, 32, G)
-    put(17, 31, Y)
-    put(19, 32, gd)
-    for y in range(34, 40):
-        put(17, y, S)
-        put(18, y, L if y <= 37 else S)
-        put(20, y, d)
-    fill(15, 39, 21, 40, w)
-    put(21, 39, d)
-    put(20, 39, d)
-    put(21, 40, d)
-
-    # Torso
-    fill(9, 18, 19, 18, s)
-    fill(8, 19, 20, 28, s)
-    fill(9, 29, 19, 31, s)
-    # highlights and shadow
-    fill(9, 19, 10, 28, S)
-    put(10, 20, L)
-    put(10, 21, L)
-    put(11, 19, L)
-    put(19, 20, d)
-    put(20, 20, d)
-    for y in range(20, 32):
-        put(20, y, d)
-    for y in range(29, 32):
-        put(19, y, d)
-    # collar trim
-    put(11, 18, G)
-    put(17, 18, G)
-
-    # Tabard and tiny sword crest
-    fill(11, 20, 17, 31, r)
-    put(17, 20, h)
-    for y in range(20, 30):
-        put(17, y, h)
-    put(12, 20, R)
-    for y in range(21, 24):
-        put(12, y, R)
-    # emblem (a little downward sword)
-    for y in range(21, 27):
-        put(14, y, Y if y < 26 else G)
-    for x in range(12, 17):
-        put(x, 24, Y if 13 <= x <= 15 else G)
-    put(13, 27, G)
-    put(14, 27, Y)
-    put(15, 27, G)
-    # gold hem
-    fill(11, 31, 17, 31, G)
-    put(17, 31, gd)
-    put(11, 31, Y)
-
-    # Belt
-    fill(9, 29, 19, 30, B)
-    fill(9, 30, 19, 30, b)
-    fill(13, 29, 15, 30, G)
-    put(13, 29, Y)
-    put(14, 29, Y)
-    put(15, 30, gd)
-
-    # Plume behind helmet
-    plume = {
-        1: [(17, R), (18, R), (19, r)],
-        2: [(14, h), (15, r), (16, R), (17, R), (18, R), (19, r)],
-        3: [(13, h), (14, r), (15, R), (16, R), (17, r), (18, h)],
-        4: [(13, h), (14, r), (15, r), (16, h)],
-        5: [(13, h), (14, r), (15, h)],
-    }
-    for y, cells in plume.items():
-        for x, col in cells:
-            g[y][x] = col
-
-    # Helmet
-    fill(12, 5, 17, 5, s)
-    fill(10, 6, 19, 6, s)
-    fill(9, 7, 20, 15, s)
-    fill(10, 16, 19, 16, s)
-    # top highlight
-    put(13, 5, L)
-    put(14, 5, Wt)
-    put(15, 5, L)
-    fill(10, 6, 12, 6, S)
-    put(11, 6, L)
-    # steel sheen down left side
-    fill(10, 7, 11, 13, S)
-    fill(10, 8, 10, 12, L)
-    put(11, 8, L)
-    put(11, 9, L)
-    # right shadow
-    fill(18, 7, 20, 14, d)
-    put(19, 8, d)
-    put(20, 8, d)
-    # gold crown band
-    fill(11, 6, 18, 6, G)
-    put(12, 6, Y)
-    put(13, 6, Y)
-    put(14, 6, Y)
-    put(15, 6, Y)
-    put(16, 6, G)
-    put(17, 6, G)
-    put(18, 6, gd)
-    # brow shadow
-    for x in range(12, 18):
-        put(x, 7, d)
-    # visor slits
-    fill(11, 8, 18, 8, k)
-    fill(11, 9, 18, 9, k)
-    # glowing eyes
-    put(12, 9, e)
-    put(17, 9, e)
-    # nasal bar shadow / cross slit
-    for y in range(9, 14):
-        put(14, y, k)
-    put(15, 13, k)
-    # breath holes
-    for x, y in ((11, 11), (12, 12), (11, 13), (17, 11), (16, 12), (17, 13), (13, 13), (16, 13)):
-        put(x, y, d)
-    # gold helmet rim
-    fill(9, 14, 20, 15, G)
-    put(9, 14, gd)
-    put(20, 14, gd)
-    put(20, 15, gd)
-    put(10, 14, Y)
-    put(11, 14, Y)
-    put(12, 14, G)
-    put(17, 15, gd)
-    fill(10, 16, 19, 16, gd)
-    put(11, 16, G)
-
-    # Pauldrons
-    # left
-    fill(7, 15, 11, 15, s)
-    fill(5, 16, 11, 16, s)
-    fill(4, 17, 11, 17, s)
-    fill(4, 18, 10, 18, s)
-    fill(4, 19, 10, 19, s)
-    fill(5, 20, 9, 20, s)
-    fill(6, 21, 8, 21, d)
-    # left highlights
-    put(8, 15, S)
-    put(9, 15, S)
-    put(10, 15, L)
-    put(5, 16, S)
-    put(6, 16, L)
-    put(7, 16, L)
-    put(8, 16, S)
-    put(9, 16, S)
-    put(4, 17, S)
-    put(5, 17, L)
-    put(6, 17, S)
-    put(4, 18, S)
-    put(5, 18, S)
-    # left gold trim
-    fill(4, 19, 10, 19, G)
-    put(5, 19, Y)
-    put(6, 19, Y)
-    put(7, 19, Y)
-    put(10, 19, gd)
-    put(8, 20, d)
-    put(9, 20, d)
-    # right
-    fill(17, 15, 21, 15, s)
-    fill(17, 16, 23, 16, s)
-    fill(17, 17, 24, 17, s)
-    fill(18, 18, 24, 18, s)
-    fill(18, 19, 24, 19, s)
-    fill(19, 20, 23, 20, s)
-    fill(20, 21, 22, 21, d)
-    # right highlights
-    put(18, 15, S)
-    put(19, 15, S)
-    put(20, 15, L)
-    put(18, 16, L)
-    put(19, 16, S)
-    put(20, 16, S)
-    put(18, 17, S)
-    put(19, 17, L)
-    put(20, 17, S)
-    put(24, 17, d)
-    put(24, 18, d)
-    # right gold trim
-    fill(18, 19, 24, 19, G)
-    put(18, 19, gd)
-    put(20, 19, Y)
-    put(21, 19, Y)
-    put(22, 19, G)
-    put(23, 19, gd)
-    put(19, 20, d)
-    put(20, 20, s)
-    put(21, 20, s)
-
-    # Right arm behind sword (viewer's right)
-    fill(21, 20, 22, 20, d)
-    fill(21, 21, 23, 21, s)
-    fill(21, 22, 24, 22, s)
-    fill(21, 23, 24, 23, s)
-    fill(22, 24, 24, 24, s)
-    put(22, 21, S)
-    put(22, 22, S)
-    put(23, 22, S)
-    put(23, 23, d)
-    put(24, 23, d)
-
-    # Sword blade
-    put(25, 5, Wt)
-    put(24, 6, S)
-    put(25, 6, Wt)
-    put(26, 6, S)
-    for y in range(7, 24):
-        put(24, y, L)
-        put(25, y, Wt if y % 5 else "#ffffff")
-        put(26, y, S)
-    # Crossguard with curled ends
-    put(21, 23, G)
-    put(28, 23, G)
-    for x in range(21, 29):
-        if x in (21, 28):
-            col = Y
-        elif x in (23, 24, 25, 26):
-            col = Y
-        else:
-            col = G
-        put(x, 24, col)
-    put(21, 25, gd)
-    put(28, 25, gd)
-    # Grip
-    for y in range(25, 29):
-        put(24, y, B if y % 2 else b)
-        put(25, y, b if y % 2 else B)
-    # Pommel
-    fill(23, 29, 26, 29, G)
-    put(24, 29, Y)
-    put(25, 29, Y)
-    fill(24, 30, 25, 30, G)
-    put(24, 30, Y)
-    put(25, 30, gd)
-
-    # Gauntlet wrapped around the grip
-    fill(22, 25, 24, 25, G)
-    put(22, 25, gd)
-    put(23, 25, Y)
-    put(24, 25, Y)
-    put(25, 25, G)
-    put(26, 25, G)
-    fill(23, 26, 26, 27, s)
-    put(23, 26, S)
-    put(24, 26, L)
-    put(25, 26, S)
-    put(26, 26, d)
-    put(23, 27, S)
-    put(24, 27, S)
-    put(25, 27, d)
-    put(26, 27, d)
-
-    # Shield on viewer's left
-    shield_cells: set[tuple[int, int]] = set()
-    shield_rows = {
-        20: (3, 9),
-        21: (2, 10),
-        22: (2, 10),
-        23: (2, 10),
-        24: (2, 10),
-        25: (2, 10),
-        26: (2, 10),
-        27: (2, 10),
-        28: (2, 10),
-        29: (2, 10),
-        30: (2, 10),
-        31: (3, 9),
-        32: (3, 9),
-        33: (4, 8),
-        34: (5, 7),
-        35: (6, 6),
-    }
-    for y, (x0, x1) in shield_rows.items():
-        for x in range(x0, x1 + 1):
-            shield_cells.add((x, y))
-    for y in range(20, 36):
-        for x in range(2, 11):
-            if (x, y) not in shield_cells:
-                continue
-            neighbors = [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
-            if any(n not in shield_cells for n in neighbors):
-                # golden rim, lit from upper-left
-                if x <= 4 or y <= 21:
-                    col = Y
-                elif x >= 9 or y >= 34:
-                    col = gd
-                else:
-                    col = G
-            else:
-                col = r
-                if x <= 4 and y <= 28:
-                    col = R
-                elif x >= 8 or y >= 33:
-                    col = h
-                elif (x + y) % 9 == 0:
-                    col = R
-            g[y][x] = col
-    # Shield's sword sigil
-    for y in range(23, 30):
-        put(6, y, Y if y <= 28 else G)
-    for x in range(4, 9):
-        put(x, 26, Y if 5 <= x <= 7 else G)
-    put(6, 22, gd)
-    put(6, 30, gd)
-    put(5, 26, Y)
-    put(7, 26, Y)
-
-    # 8-neighbour silhouette outline
-    filled = [(x, y) for y in range(H) for x in range(W) if g[y][x] is not None]
-    edge: set[tuple[int, int]] = set()
-    for x, y in filled:
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                if dx == 0 and dy == 0:
-                    continue
-                nx, ny = x + dx, y + dy
-                if 0 <= nx < W and 0 <= ny < H and g[ny][nx] is None:
-                    edge.add((nx, ny))
-    for x, y in edge:
-        g[y][x] = o
-    return g
-
-
-def build_potato_knight_sprite() -> list[list[str | None]]:
-    """Return a 34x42 original pixel potato knight, with transparent cells as None."""
-
-    W, H = 34, 42
-    g: list[list[str | None]] = [[None] * W for _ in range(H)]
-
-    def put(x: int, y: int, col: str) -> None:
-        if 0 <= x < W and 0 <= y < H:
-            g[y][x] = col
-
-    def fill(x0: int, y0: int, x1: int, y1: int, col: str) -> None:
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                put(x, y, col)
-
-    # Palette
-    o = "#160b08"
-    PH, PL, PM, PB = "#ffe9ae", "#f6cf7e", "#e5aa52", "#c98a3e"
-    PD, PX = "#a1652c", "#70401d"
-    RED, RH, RD = "#b3263c", "#e44554", "#7c172a"
-    G, GM, GD = "#ffe27a", "#d3a13c", "#8a5a24"
-    SH, SL, SM, SD, SDD = "#eef4ff", "#a8b9dc", "#6f80aa", "#3e4b71", "#232b46"
-    BOOT, BHI, BSOLE = "#4a2b19", "#7d4a27", "#1b0d08"
-    LEAF, LHI, LD = "#5fae4a", "#9be36a", "#2f6b32"
-
-    # Lumpy potato body, golden with top-left light and lower-right shade
-    body: set[tuple[int, int]] = set()
-    for y in range(8, H):
-        for x in range(W):
-            lumpy = (
-                ((x - 15.5) / 10.7) ** 2 + ((y - 25.5) / 15.3) ** 2 <= 1.0
-                or ((x - 18.0) / 6.8) ** 2 + ((y - 15.0) / 8.0) ** 2 <= 1.0
-                or ((x - 11.5) / 7.1) ** 2 + ((y - 29.5) / 10.0) ** 2 <= 1.0
-                or ((x - 21.0) / 6.6) ** 2 + ((y - 29.0) / 9.5) ** 2 <= 1.0
-            )
-            if not lumpy:
-                continue
-            body.add((x, y))
-            v = -0.55 * (x - 15.5) / 10.7 - 0.78 * (y - 25.5) / 15.3
-            v += (((x * 7 + y * 13) % 5) - 2) * 0.025
-            col = PH if v > 0.58 else PL if v > 0.26 else PM if v > -0.10 else PB if v > -0.48 else PD if v > -0.84 else PX
-            put(x, y, col)
-
-    # Spots, speckles and a green sprout on the upper-right shoulder
-    for x, y, col in (
-        (22, 15, PD), (23, 15, PD), (22, 16, "#8a5324"), (8, 22, PD), (9, 22, "#8a5324"),
-        (24, 28, "#8a5324"), (25, 28, PD), (24, 29, PD), (11, 35, "#8a5324"), (12, 35, PD),
-        (11, 36, "#8a5324"), (18, 36, "#8a5324"), (19, 36, PD), (6, 31, PD), (23, 21, "#8a5324"),
-        (20, 33, "#8a5324"), (12, 13, "#fff0bd"), (13, 12, "#fff0bd"), (7, 27, PL), (23, 24, PL),
-        (9, 33, PL), (15, 34, PL),
-    ):
-        if (x, y) in body:
-            put(x, y, col)
-    for x, y, col in (
-        (24, 13, LD), (25, 12, LD), (25, 11, LEAF), (26, 10, LEAF), (27, 10, LHI),
-        (26, 11, LHI), (27, 11, LEAF), (25, 10, LD), (26, 9, LEAF), (27, 9, LHI),
-        (24, 12, LD), (28, 10, LD), (28, 11, LD), (26, 12, LD), (27, 12, LD),
-    ):
-        put(x, y, col)
-
-    # Boots
-    for x0, y0, x1, y1, col in (
-        (10, 39, 14, 39, BHI), (9, 40, 15, 40, BOOT), (8, 41, 15, 41, BSOLE),
-        (20, 39, 24, 39, BHI), (19, 40, 25, 40, BOOT), (19, 41, 26, 41, BSOLE),
-    ):
-        fill(x0, y0, x1, y1, col)
-
-    # Face: big dark eyes with white glints, warm cheeks and a small smile
-    for ex in (10, 19):
-        fill(ex, 18, ex + 2, 21, "#20120a")
-        put(ex, 18, "#fff8e8")
-        put(ex, 19, "#fff8e8")
-        put(ex + 2, 21, "#5a3018")
-    for x, y in ((7, 24), (8, 24), (23, 24), (24, 24)):
-        put(x, y, "#e2854b")
-    for x, y in ((13, 25), (14, 26), (15, 26), (16, 26), (17, 26), (18, 25)):
-        put(x, y, "#2a130a")
-
-    # Sword on the viewer's right: pointed blade, gold crossguard, wrapped grip, pommel
-    for y in range(4, 21):
-        put(29, y, SH if y < 19 else SL)
-        put(30, y, SL if y < 19 else SM)
-    put(29, 3, SH)
-    for x in range(26, 34):
-        put(x, 21, G)
-        put(x, 22, GD)
-    put(29, 21, GM)
-    put(30, 21, GM)
-    put(29, 22, GM)
-    put(30, 22, GM)
-    for y in range(23, 28):
-        put(29, y, GM if y % 2 == 0 else "#6b431f")
-        put(30, y, GD)
-    for x in range(28, 32):
-        put(x, 28, G)
-        put(x, 29, GD)
-    put(29, 28, "#fff3c2")
-
-    # Heater shield on the viewer's left, clear of the smile, with a tiny gold sword
-    shield_rows = {
-        24: (3, 9), 25: (1, 11), 26: (0, 12), 27: (0, 12), 28: (0, 12), 29: (0, 12),
-        30: (0, 12), 31: (0, 12), 32: (0, 11), 33: (1, 11), 34: (2, 10), 35: (3, 9), 36: (5, 7),
-    }
-    cells = {(x, y) for y, (a, b) in shield_rows.items() for x in range(a, b + 1)}
-    for y, (a, b) in shield_rows.items():
-        for x in range(a, b + 1):
-            edge = any((x + dx, y + dy) not in cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            if edge:
-                col = G if y <= 26 or x <= 2 else GM if x >= 10 or y >= 33 else GD
-            elif y <= 28 and x <= 5:
-                col = RH
-            elif x >= 9 or y >= 31:
-                col = RD
-            else:
-                col = RED
-            put(x, y, col)
-    for y in range(27, 33):
-        put(6, y, G if y < 32 else GM)
-    for x in range(4, 9):
-        put(x, 30, G if 5 <= x <= 7 else GM)
-    put(6, 33, GM)
-    put(5, 26, GM)
-    put(6, 26, G)
-    put(7, 26, GM)
-
-    # Gauntlets and short arms holding the shield and the sword
-    fill(12, 29, 14, 30, BHI)
-    fill(12, 31, 14, 31, BOOT)
-    fill(27, 24, 30, 26, BHI)
-    fill(27, 26, 30, 26, BOOT)
-    fill(24, 25, 27, 26, PM)
-    fill(24, 26, 25, 26, PB)
-
-    # Steel helmet with gold brim, red gem and curly red plume
+def paint_sky(g: Grid) -> None:
     for y in range(H):
         for x in range(W):
-            if ((x - 15.5) / 6.9) ** 2 + ((y - 8.4) / 6.0) ** 2 > 1.0 or y > 9:
+            g.set(x, y, sky_base(x, y))
+    # moon glow
+    for y in range(H):
+        for x in range(W):
+            d = math.hypot(x - MOON_CX, y - MOON_CY)
+            if d >= 104:
                 continue
-            nx = (x - 15.5) / 6.9
-            col = SH if -0.55 < nx < -0.30 and y < 8 else SL if nx < -0.15 else SM if nx < 0.42 else SD
-            put(x, y, col)
-    for x, y, col in ((20, 8, SDD), (21, 8, SDD), (20, 7, SD), (11, 8, SL), (12, 5, SH)):
-        put(x, y, col)
-    for x in range(8, 24):
-        put(x, 9, G if x < 18 else GM)
-        put(x, 10, GD)
-    for x in range(15, 17):
-        put(x, 9, "#fff3c2")
-        put(x, 10, RED)
-        put(x, 11, RD)
-    for y in range(10, 13):
-        put(8, y, SL)
-        put(9, y, SM)
-        put(22, y, SD)
-        put(23, y, SDD)
-    for x, y, col in (
-        (14, 3, RED), (15, 2, RH), (16, 2, RH), (16, 1, RH), (17, 1, RH), (18, 1, RED),
-        (19, 2, RH), (20, 2, RED), (21, 3, RED), (22, 4, RED), (22, 5, RD), (21, 4, RD),
-        (20, 3, RD), (19, 3, RD), (18, 2, RED), (17, 2, RED), (15, 3, RD), (18, 0, RED),
-        (19, 1, RH), (17, 0, RH),
-    ):
-        put(x, y, col)
-    put(14, 2, GM)
-    put(15, 2, G)
-    put(16, 2, GM)
+            s = (1 - d / 104) ** 1.9 * 0.95
+            q = clamp(int(s * 7 + bayer(x, y)) / 7, 0, 1)
+            if q > 0:
+                warm = mix("#ffc46a", "#f7a94f", clamp(d / 104))
+                g.set(x, y, quant(mix(g.get(x, y), warm, q * 0.85)))
+    # horizon afterglow centred behind the castle
+    for y in range(84, 136):
+        for x in range(W):
+            fx = clamp(1 - abs(x - 118) / 268)
+            fy = math.exp(-((y - 110) / 14.5) ** 2)
+            s = fx ** 1.4 * fy * 0.62
+            if s <= 0.02:
+                continue
+            q = clamp(int(s * 7 + bayer(x, y)) / 7, 0, 1)
+            if q > 0:
+                warm = mix("#f59b4a", "#e2603a", clamp((y - 96) / 30))
+                g.set(x, y, quant(mix(g.get(x, y), warm, q)))
 
-    # 8-neighbour silhouette outline
-    filled = [(x, y) for y in range(H) for x in range(W) if g[y][x] is not None]
-    edge: set[tuple[int, int]] = set()
+
+def draw_stars(g: Grid) -> None:
+    rng = random.Random(1207)
+    stars = []
+    # upper strip, sparse across the right where text lives
+    for _ in range(70):
+        x = rng.randint(2, W - 3)
+        y = rng.randint(1, 58)
+        if math.hypot(x - MOON_CX, y - MOON_CY) < 34:
+            continue
+        if 170 <= x <= 386 and 18 <= y <= 122:
+            continue
+        stars.append((x, y, rng.choice(["#fff0be", "#fff7df", "#b8d0ff", "#ffe3a8", "#d7c4ff"]), rng.random() < 0.14))
+    for x, y, col, big in stars:
+        g.set(x, y, col)
+        if big:
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if g.get(nx, ny) is not None:
+                    g.set(nx, ny, mix(g.get(nx, ny), col, 0.55))
+
+
+def draw_moon(g: Grid) -> None:
+    cx, cy, r = MOON_CX, MOON_CY, MOON_R
+    for y in range(cy - r, cy + r + 1):
+        for x in range(cx - r, cx + r + 1):
+            d = math.hypot(x - cx, y - cy)
+            if d > r:
+                continue
+            dx, dy = x - cx, y - cy
+            col = "#ffe6a8"
+            face = dx * 0.62 + dy * 0.78
+            if d > r - 1.4 and face < -3.5:
+                col = "#fff7da"
+            elif d > r - 2.2 and face > 2.5:
+                col = "#e6b060"
+            elif d > r - 3.0 and face < -7.5:
+                col = "#fff2c8"
+            g.set(x, y, col)
+    craters = [
+        (-7, -6, 2.4, "#f1cd86"),
+        (-7, -6, 1.1, "#e3b76c"),
+        (4, -8, 1.6, "#f3d494"),
+        (8, -1, 2.4, "#edc47c"),
+        (8, -1, 1.2, "#dfae62"),
+        (2, 5, 2.8, "#eec77e"),
+        (2, 5, 1.3, "#dcab61"),
+        (-8, 6, 2.2, "#efcb85"),
+        (-8, 6, 1.0, "#dfb066"),
+        (-1, -2, 1.2, "#f4d695"),
+    ]
+    for dx, dy, cr, col in craters:
+        for y in range(int(cy + dy - cr) - 1, int(cy + dy + cr) + 2):
+            for x in range(int(cx + dx - cr) - 1, int(cx + dx + cr) + 2):
+                if (x - (cx + dx)) ** 2 + (y - (cy + dy)) ** 2 <= cr * cr and math.hypot(x - cx, y - cy) <= r - 1.2:
+                    g.set(x, y, col)
+
+
+# ---------------------------------------------------------------------------
+# Mountains & distant forest
+# ---------------------------------------------------------------------------
+
+def draw_ridge(
+    g: Grid,
+    peaks: list[tuple[int, int, float]],
+    base_y: int,
+    dark: str,
+    mid: str,
+    lit: str,
+    rim_range: tuple[int, int] | None = None,
+) -> None:
+    for x in range(W):
+        top = base_y
+        p_it = None
+        for px, py, slope in peaks:
+            val = py + abs(x - px) * slope
+            if val < top:
+                top = int(round(val))
+                p_it = (px, py)
+        if top >= base_y or p_it is None:
+            continue
+        px, py = p_it
+        for y in range(top, base_y):
+            depth = y - top
+            # lit left face toward moon, shaded right face
+            if depth == 0:
+                col = lit if (px <= x) == (px >= 110) else mix(lit, mid, 0.55)
+            elif depth <= 2:
+                col = mix(lit, mid, 0.45 + depth * 0.15)
+            elif depth <= 6:
+                col = mid
+            else:
+                col = dark
+            if depth > 6 and (x * 3 + y * 5 + (px or 0)) % 23 == 0:
+                col = mix(dark, mid, 0.5)
+            g.set(x, y, col)
+
+
+def draw_pine(g: Grid, cx: int, base_y: int, h: int, hw: int, dark: str, mid: str, lit: str, trunk: str) -> None:
+    top = base_y - h
+    for y in range(top, base_y - 2):
+        t = (y - top) / max(1, h - 1)
+        tier = min(2, int(t * 3))
+        # tiered silhouette: saw-tooth tiers
+        local = (t * 3) - tier
+        width = hw * (0.16 + 0.36 * tier + 0.50 * local)
+        w = max(1, int(round(width)))
+        for x in range(cx - w, cx + w + 1):
+            if x == cx - w:
+                col = lit
+            elif x < cx - w + 2:
+                col = mid
+            elif x > cx + w - 2:
+                col = dark
+            else:
+                col = mid if hash01(x, y, cx) > 0.3 else dark
+            g.set(x, y, col)
+    for y in range(base_y - 3, base_y + 1):
+        g.set(cx, y, trunk)
+        g.set(cx - 1, y, trunk) if y < base_y else None
+
+
+def draw_treeline(g: Grid) -> None:
+    dark, mid, lit, trunk = "#0e1a2b", "#16263a", "#3a3f5c", "#1a1a2a"
+    pines = [
+        (4, 120, 24, 9), (18, 120, 17, 7), (33, 121, 21, 8), (50, 121, 15, 6),
+        (68, 121, 18, 7), (80, 122, 13, 5), (178, 122, 13, 5), (192, 121, 17, 6),
+        (208, 121, 14, 5), (228, 122, 16, 6), (245, 122, 11, 4), (264, 121, 14, 5),
+        (282, 122, 11, 4), (302, 122, 13, 5), (322, 122, 10, 4), (342, 122, 13, 5),
+        (362, 122, 11, 4), (378, 121, 15, 6), (390, 121, 12, 5),
+    ]
+    for cx, by, h, hw in pines:
+        draw_pine(g, cx, by, h, hw, dark, mid, lit, trunk)
+    # rounded far bushes between the pines
+    for cx, by, r, sd in [(12, 121, 7, 1), (41, 121, 6, 2), (60, 122, 6, 3), (186, 122, 6, 4), (216, 122, 7, 5), (254, 122, 6, 6), (292, 122, 6, 7), (330, 122, 7, 8), (352, 122, 6, 9), (371, 122, 6, 10)]:
+        for y in range(by - r, by + 1):
+            for x in range(cx - r - 2, cx + r + 3):
+                d = ((x - cx) / (r + 2)) ** 2 + ((y - by) / r) ** 2
+                if d <= 1 and hash01(x, y, sd) > 0.1:
+                    g.set(x, y, mid if y < by - r * 0.4 else dark)
+
+
+# ---------------------------------------------------------------------------
+# Castle on the hill
+# ---------------------------------------------------------------------------
+
+def draw_tower(
+    g: Grid,
+    x0: int,
+    x1: int,
+    y_top: int,
+    y_bot: int,
+    apex_x: int,
+    apex_y: int,
+    roof_hw: int,
+    wall_base: str = "#151a35",
+    wall_lit: str = "#2c3760",
+    wall_dark: str = "#0c1024",
+    roof_lit: str = "#6c4d7a",
+    roof_mid: str = "#3c2b57",
+    roof_dark: str = "#221a3c",
+    warm_lit: str = "#a56a7c",
+) -> None:
+    # walls
+    for x in range(x0, x1 + 1):
+        for y in range(y_top, y_bot + 1):
+            if x == x0:
+                col = wall_lit
+            elif x <= x0 + 1:
+                col = mix(wall_lit, wall_base, 0.5)
+            elif x >= x1:
+                col = wall_dark
+            elif x >= x1 - 1:
+                col = mix(wall_base, wall_dark, 0.5)
+            else:
+                col = wall_base
+                if (x * 7 + y * 3) % 29 == 0:
+                    col = mix(wall_base, wall_lit, 0.45)
+            g.set(x, y, col)
+    # roof cone
+    height = max(1, y_top - apex_y)
+    for y in range(apex_y, y_top):
+        t = (y - apex_y) / height
+        half = int(round(roof_hw * t))
+        for x in range(apex_x - half, apex_x + half + 1):
+            u = (x - (apex_x - half)) / max(1, 2 * half)
+            if x <= apex_x - half + 1:
+                col = roof_lit
+            elif x >= apex_x + half - 1:
+                col = roof_dark
+            elif u < 0.45:
+                col = warm_lit if (y % 5 != 0) else roof_lit
+            elif u < 0.72:
+                col = roof_mid
+            else:
+                col = mix(roof_mid, roof_dark, 0.5)
+            if (y + x * 2) % 9 == 0 and half > 2:
+                col = mix(col, roof_dark, 0.35)
+            g.set(x, y, col)
+    # eave shadow
+    for x in range(max(0, apex_x - roof_hw - 1), min(W - 1, apex_x + roof_hw + 2) + 1):
+        g.set(x, y_top, wall_dark)
+    g.set(apex_x, apex_y, warm_lit)
+    g.set(apex_x, apex_y - 1, warm_lit)
+
+
+def draw_window(g: Grid, x: int, y: int, w: int, h: int, wall_cols: tuple[str, ...]) -> None:
+    # warm halo on surrounding stone
+    for yy in range(y - 2, y + h + 1):
+        for xx in range(x - 2, x + w + 1):
+            if 0 <= xx < W and 0 <= yy < H and g.get(xx, yy) in wall_cols:
+                d = max(abs(xx - x), abs(yy - y))
+                if d == 2 and (xx + yy) % 2 == 0:
+                    continue
+                g.set(xx, yy, "#5e352d" if d == 1 else "#3b2229")
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            col = "#ffd36a"
+            if yy == y:
+                col = "#fff0b0"
+            elif yy == y + h - 1:
+                col = "#e69a3e"
+            elif xx == x + w - 1:
+                col = "#f2a94a"
+            g.set(xx, yy, col)
+
+
+def draw_hero_castle(g: Grid) -> None:
+    wall_cols = ("#151a35", "#2c3760", "#0c1024", "#1f2748")
+    # far-left tower
+    draw_tower(g, 86, 95, 90, 116, 90, 76, 6)
+    # left tower
+    draw_tower(g, 98, 111, 80, 116, 104, 60, 9)
+    # connecting wall left
+    for y in range(97, 117):
+        for x in range(110, 119):
+            g.set(x, y, "#121730" if x < 118 else "#0d1126")
+    for bx in (111, 114, 117):
+        for yy in range(94, 97):
+            g.set(bx, yy, "#1b2240")
+            g.set(bx + 1 if bx + 1 < 118 else bx, yy, "#10142a")
+    # keep
+    draw_tower(g, 117, 149, 76, 116, 133, 58, 11)
+    # crenellations along keep top
+    for bx in (117, 118, 119, 123, 124, 125, 128, 129, 130, 137, 138, 139, 142, 143, 144, 147, 148):
+        g.set(bx, 74, "#2c3760")
+        g.set(bx, 75, "#1b2240")
+        g.set(bx, 73, "#3b4878" if bx % 2 else "#2c3760")
+    # central spire tower
+    draw_tower(g, 125, 141, 60, 116, 133, 40, 11, warm_lit="#b87a86")
+    # right tower
+    draw_tower(g, 146, 161, 86, 116, 154, 66, 9, warm_lit="#b87a86")
+    # far right tower
+    draw_tower(g, 161, 169, 96, 116, 165, 84, 5, warm_lit="#b87a86")
+    # small linking wall right
+    for y in range(102, 117):
+        for x in range(159, 163):
+            g.set(x, y, "#121730")
+    # gatehouse protrusion + arch
+    for x in range(122, 144):
+        for y in range(98, 116):
+            if x in (122, 123):
+                col = "#2c3760"
+            elif x in (142, 143):
+                col = "#0c1024"
+            else:
+                col = "#151a35"
+            g.set(x, y, col)
+    for bx in (122, 123, 126, 127, 130, 131, 134, 135, 138, 139, 142, 143):
+        g.set(bx, 96, "#2c3760")
+        g.set(bx, 97, "#1b2240")
+    # gate glowing opening
+    for y in range(104, 117):
+        half = 5 if y >= 107 else (4 if y == 106 else 3)
+        for x in range(133 - half, 134 + half):
+            if y == 104 and abs(x - 133.5) > 2:
+                continue
+            col = mix("#ffd36a", "#e0702c", clamp((y - 104) / 13))
+            if abs(x - 133.5) <= 1.2:
+                col = mix(col, "#fff2b8", 0.55)
+            if x in (130, 137) and y >= 108:
+                col = "#3a2018"
+            g.set(x, y, col)
+    # gate arch stones
+    for (x, y, c) in [(127, 104, "#2f3a62"), (128, 103, "#3a4774"), (129, 102, "#3a4774"), (130, 102, "#2c3760"), (131, 101, "#3a4774"), (132, 101, "#2c3760"), (133, 101, "#3a4774"), (134, 101, "#2c3760"), (135, 101, "#3a4774"), (136, 102, "#2c3760"), (137, 102, "#3a4774"), (138, 103, "#2c3760"), (139, 104, "#2f3a62")]:
+        g.set(x, y, c)
+    # portcullis
+    for x in (131, 133, 135, 137):
+        for y in range(106, 114):
+            if x > 133 and y < 108:
+                continue
+            g.set(x, y, "#3b201b")
+    # steps
+    for i, (x0, x1, y, c) in enumerate([
+        (126, 141, 116, "#2c3558"), (125, 142, 117, "#3a4670"), (123, 144, 118, "#232c4c"), (121, 146, 119, "#1a213c"),
+    ]):
+        for x in range(x0, x1 + 1):
+            g.set(x, y, c)
+            if i < 2 and (x + y) % 4 == 0:
+                g.set(x, y, "#4d5d8a")
+    # small banners beside gate
+    for bx in (124, 141):
+        for y in range(100, 108):
+            g.set(bx, y, "#8f1c30" if y < 106 else "#5e1222")
+            g.set(bx + 1, y, "#b3263c" if y < 106 else "#7c172a")
+        g.set(bx, 100, "#e0a43a")
+        g.set(bx + 1, 100, "#c88f36")
+        g.set(bx + 1, 103, "#ffd76a")
+    # flagpole + waving pennant on central spire
+    for y in range(26, 41):
+        g.set(133, y, "#e0b25a" if y % 4 else "#b98a3f")
+    g.set(133, 25, "#fff0b0")
+    flag = [
+        (134, 27, "#c93448"), (135, 27, "#e95460"), (136, 28, "#b3263c"), (137, 28, "#e95460"), (138, 29, "#b3263c"), (139, 29, "#e95460"), (140, 30, "#b3263c"), (141, 30, "#d9465a"), (142, 31, "#a8213a"), (143, 31, "#c93448"), (144, 32, "#8f1c30"),
+        (134, 28, "#b3263c"), (135, 28, "#d9465a"), (136, 28, "#c93448"), (137, 29, "#b3263c"), (138, 29, "#d9465a"), (139, 30, "#b3263c"), (140, 30, "#d9465a"), (141, 31, "#b3263c"), (142, 31, "#c93448"), (143, 32, "#9b2034"),
+        (134, 29, "#8f1c30"), (135, 29, "#b3263c"), (136, 29, "#9b2034"), (137, 30, "#8f1c30"), (138, 30, "#b3263c"), (139, 31, "#9b2034"), (140, 31, "#b3263c"), (141, 32, "#8f1c30"),
+        (134, 30, "#6e1526"), (135, 30, "#8f1c30"), (136, 30, "#7c172a"), (137, 31, "#6e1526"), (138, 31, "#8f1c30"),
+    ]
+    for x, y, c in flag:
+        g.set(x, y, c)
+    # lit windows
+    draw_window(g, 132, 66, 2, 5, wall_cols)
+    draw_window(g, 128, 82, 2, 4, wall_cols)
+    draw_window(g, 120, 82, 2, 5, wall_cols)
+    draw_window(g, 143, 84, 2, 5, wall_cols)
+    draw_window(g, 103, 88, 2, 4, wall_cols)
+    draw_window(g, 153, 93, 2, 4, wall_cols)
+    draw_window(g, 90, 98, 1, 3, wall_cols)
+    draw_window(g, 165, 102, 1, 3, wall_cols)
+    # tiny hanging banners on keep
+    for bx, y0 in ((119, 80), (146, 82)):
+        for y in range(y0, y0 + 8):
+            col = "#9b2034" if y < y0 + 6 else "#6e1526"
+            g.set(bx, y, col)
+            g.set(bx + 1, y, "#c93448" if y < y0 + 6 else "#8f1c30")
+        g.set(bx, y0, "#f2be50")
+        g.set(bx + 1, y0, "#c88f36")
+        g.set(bx + 1, y0 + 3, "#ffd76a")
+
+
+def draw_castle_hill(g: Grid) -> None:
+    cx, cy, rx, ry = 132, 129, 68, 16
+    for x in range(cx - rx, cx + rx + 1):
+        dx = (x - cx) / rx
+        top = cy - ry * math.sqrt(max(0.0, 1 - dx * dx))
+        ty = int(round(top))
+        for y in range(ty, 134):
+            depth = y - ty
+            if depth == 0:
+                col = "#5c6b4c" if abs(dx) > 0.25 else "#3b4a44"
+            elif depth <= 2:
+                col = mix("#3f5140", "#263340", depth / 3)
+            elif depth <= 6:
+                col = "#233242" if (x * 3 + y * 7) % 11 else "#2f3f50"
+            else:
+                col = "#182333" if (x + y) % 5 else "#121b2b"
+            if abs(dx) < 0.38 and y > 117:
+                col = mix(col, "#5e3a2d", 0.25)
+            g.set(x, y, col)
+    # grassy tufts on the silhouette
+    for tx in range(cx - rx + 3, cx + rx - 2, 5):
+        dx = (tx - cx) / rx
+        ty = int(round(cy - ry * math.sqrt(max(0.0, 1 - dx * dx))))
+        if abs(tx - 132) < 11:
+            continue
+        g.set(tx, ty - 1, "#6f8256")
+        g.set(tx + 1, ty - 2, "#8a9b60")
+        g.set(tx + 2, ty - 1, "#4c6048")
+
+
+# ---------------------------------------------------------------------------
+# Foliage puffs
+# ---------------------------------------------------------------------------
+
+PAL_RED = ("#2d1220", "#551824", "#84212b", "#b23634", "#de5c3e", "#f89a58")
+PAL_ORANGE = ("#34141d", "#632220", "#9b3a21", "#d16224", "#f39433", "#ffd06a")
+PAL_GOLD = ("#3a191d", "#722e20", "#ad4f22", "#e08228", "#f8b23c", "#ffe27a")
+PAL_DEEP = ("#24101c", "#451622", "#6e1f26", "#982c2c", "#c24936", "#eb7448")
+PAL_GREEN = ("#0a1c20", "#10292b", "#193c34", "#26553e", "#3a7449", "#5f9a5c")
+PAL_FAR = ("#151b32", "#1e2540", "#2b2c47", "#3f3249", "#5b3d4b", "#7a4d4e")
+PAL_SHRUB = ("#24111c", "#451a22", "#6e2523", "#9a3924", "#c75a27", "#ec8a3a")
+
+
+def puff(g: Grid, cx: float, cy: float, r: float, pal: tuple[str, ...], seed: int, squash: float = 0.88) -> None:
+    x0, x1 = int(cx - r - 2), int(cx + r + 2)
+    y0, y1 = int(cy - r * squash - 2), int(cy + r * squash + 2)
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            if not (0 <= x < W and 0 <= y < H):
+                continue
+            dx = (x - cx) / r
+            dy = (y - cy) / (r * squash)
+            d2 = dx * dx + dy * dy
+            if d2 > 1.0:
+                continue
+            # scalloped, leafy edge
+            if d2 > 0.80 and hash01(x, y, seed * 3 + 1) < 0.30:
+                continue
+            v = -(dx * 0.58 + dy * 0.72)  # upper-left is lit
+            v += (hash01(x, y, seed) - 0.5) * 0.55
+            # darken the lower-right rim
+            if d2 > 0.72 and (dx * 0.6 + dy * 0.8) > 0.25:
+                v -= 0.38
+            # small leaf-cluster texture
+            sp = hash01(x, y, seed + 41)
+            if sp < 0.07:
+                v += 0.34
+            elif sp > 0.93:
+                v -= 0.30
+            if v > 0.66:
+                col = pal[5]
+            elif v > 0.34:
+                col = pal[4]
+            elif v > 0.02:
+                col = pal[3]
+            elif v > -0.30:
+                col = pal[2]
+            elif v > -0.62:
+                col = pal[1]
+            else:
+                col = pal[0]
+            g.set(x, y, col)
+
+
+def draw_leaf_clusters(g: Grid, clusters: list[tuple[float, float, float, tuple[str, ...], int]]) -> None:
+    for cx, cy, r, pal, seed in clusters:
+        puff(g, cx, cy, r, pal, seed)
+
+
+def draw_mid_trees(g: Grid) -> None:
+    # far autumn tree behind knight/castle left
+    for y in range(84, 127):
+        w = 2 if y < 104 else 3
+        for x in range(84 - w, 85 + w):
+            g.set(x, y, "#22151c" if x < 85 else "#4c2d25")
+    g.set(84, 108, "#7a4630")
+    clusters = [
+        (86, 81, 15, PAL_GOLD, 101),
+        (73, 86, 10, PAL_ORANGE, 102),
+        (99, 86, 10, PAL_GOLD, 103),
+        (78, 70, 10, PAL_ORANGE, 104),
+        (93, 70, 9, PAL_RED, 105),
+        (86, 60, 7, PAL_GOLD, 106),
+    ]
+    draw_leaf_clusters(g, clusters)
+    # shadowed underside on the trunk side
+    # small leaf scatter around the crown
+    for i in range(26):
+        x = 62 + int(hash01(i, 1, 7) * 50)
+        y = 52 + int(hash01(i, 2, 7) * 44)
+        if hash01(i, 3, 7) < 0.55:
+            c = [PAL_GOLD[4], PAL_ORANGE[4], PAL_RED[4], PAL_GOLD[5]][i % 4]
+            g.set(x, y, c)
+            if i % 3 == 0:
+                g.set(x + 1, y, mix(c, "#7a2a1e", 0.4))
+
+
+def draw_shrubs(g: Grid) -> None:
+    shrubs = [
+        (188, 122, 9, PAL_SHRUB, 201), (204, 120, 10, PAL_SHRUB, 202), (221, 123, 8, PAL_RED, 203),
+        (240, 121, 9, PAL_SHRUB, 204), (260, 124, 8, PAL_DEEP, 205), (280, 122, 9, PAL_SHRUB, 206),
+        (300, 124, 8, PAL_RED, 207), (322, 122, 10, PAL_SHRUB, 208), (343, 124, 8, PAL_DEEP, 209),
+        (362, 121, 10, PAL_SHRUB, 210), (381, 123, 8, PAL_RED, 211),
+    ]
+    for cx, cy, r, pal, seed in shrubs:
+        puff(g, cx, cy, r, pal, seed, squash=0.82)
+    # little warm rim leaves
+    for x, y, c in [(186, 114, "#f2a63a"), (198, 111, "#e8822c"), (216, 116, "#f2a63a"), (247, 114, "#e8822c"), (287, 115, "#f2a63a"), (328, 113, "#e8822c"), (369, 112, "#f2a63a"), (389, 117, "#e8822c")]:
+        g.set(x, y, c)
+
+
+# ---------------------------------------------------------------------------
+# Ground, path, campfire
+# ---------------------------------------------------------------------------
+
+def ground_top(x: int) -> int:
+    v = 125.4 + 1.5 * math.sin(x * 0.052 + 0.7) + 0.7 * math.sin(x * 0.13 + 1.3)
+    return int(round(v))
+
+
+def draw_ground(g: Grid) -> None:
+    for x in range(W):
+        top = ground_top(x)
+        for y in range(top, H):
+            d = y - top
+            h = hash01(x, y, 31)
+            if d == 0:
+                col = "#3f5c36" if h > 0.35 else "#2d482f"
+            elif d == 1:
+                col = "#2c462c" if h > 0.3 else "#233c2a"
+            elif d == 2:
+                col = "#1d3428" if h > 0.25 else "#263d2a"
+            elif d <= 5:
+                col = "#162a24" if h > 0.35 else "#192e26"
+            elif d <= 10:
+                col = "#111f1f" if h > 0.3 else "#0f1b1c"
+            else:
+                col = "#0b1418" if h > 0.3 else "#0a1116"
+            g.set(x, y, col)
+    # subtle strata / moss patches
+    for i in range(120):
+        x = int(hash01(i, 5, 12) * W)
+        y = ground_top(x) + 2 + int(hash01(i, 6, 12) * 22)
+        c = ["#243b2b", "#1f3328", "#2a4430", "#1a2a27"][i % 4]
+        g.set(x, y, c)
+        if i % 3 == 0:
+            g.set(x + 1, y, c)
+            g.set(x, y + 1, mix(c, "#0b1418", 0.4))
+    # grass tufts along ridge
+    for tx in range(2, W - 2, 6):
+        if hash01(tx, 9, 4) < 0.42:
+            continue
+        top = ground_top(tx)
+        c_hi = "#6f8a4a" if tx < 90 or tx > 200 else "#557744"
+        g.set(tx, top - 1, c_hi)
+        g.set(tx + 1, top - 2, "#8ca45c" if hash01(tx, 2, 4) > 0.5 else c_hi)
+        g.set(tx + 2, top - 1, "#3c5938")
+    # campfire light pooling on the grass
+    for y in range(122, H):
+        for x in range(66, 140):
+            d = math.hypot((x - 101) * 0.9, (y - 133) * 1.25)
+            if d > 34:
+                continue
+            s = (1 - d / 34) ** 1.8 * 0.55
+            q = clamp(int(s * 6 + bayer(x, y)) / 6, 0, 1)
+            if q <= 0:
+                continue
+            cur = g.get(x, y)
+            if cur is not None:
+                g.set(x, y, quant(mix(cur, "#f08a3a", q * 0.75)))
+
+
+def draw_path(g: Grid) -> None:
+    for y in range(116, H):
+        t = clamp((y - 116) / 34.0)
+        cx = 133 + 36 * (t ** 1.7)
+        hw = 4 + 34 * (t ** 1.22)
+        x0 = int(round(cx - hw))
+        x1 = int(round(cx + hw))
+        row = y // 3
+        stone_w = max(4, int(round(4 + 6 * t)))
+        off = (row % 2) * (stone_w // 2) - int(t * 4)
+        for x in range(max(0, x0), min(W - 1, x1) + 1):
+            # ragged edges
+            if (x == x0 or x == x1) and hash01(x, y, 77) < 0.45:
+                continue
+            gap = (y % 3 == 0) or ((x + off) % stone_w == 0)
+            if gap:
+                col = "#191722"
+            else:
+                h = hash01((x + off) // stone_w, row, 53)
+                if y % 3 == 1:
+                    col = "#7b7284" if h > 0.45 else "#6c6477"
+                else:
+                    col = "#4d4759" if h > 0.4 else "#443f52"
+                if h > 0.86 and y % 3 == 1:
+                    col = "#9a8d96"
+            # warm spill from the gate near the top of the path
+            if y < 126:
+                col = quant(mix(col, "#f29b52", (1 - (y - 116) / 10) * 0.42))
+            # gentle firelight on lower-left edge of the path
+            elif y > 132 and x < 160:
+                col = quant(mix(col, "#c26a3a", 0.12))
+            g.set(x, y, col)
+    # edge pebbles + tufts hugging the path
+    for i, y in enumerate(range(121, 149, 4)):
+        t = clamp((y - 116) / 34.0)
+        cx = 133 + 36 * (t ** 1.7)
+        hw = 4 + 34 * (t ** 1.22)
+        for side in (-1, 1):
+            ex = int(round(cx + side * (hw + 1)))
+            g.set(ex, y, "#3d5a36")
+            g.set(ex, y + 1, "#253d2c")
+            if i % 2 == 0:
+                g.set(ex + side, y, "#7b8c52")
+    # fallen leaves scattered on the path
+    for i in range(34):
+        y = 122 + int(hash01(i, 3, 88) * 27)
+        t = clamp((y - 116) / 34.0)
+        cx = 133 + 36 * (t ** 1.7)
+        hw = 4 + 34 * (t ** 1.22)
+        x = int(cx + (hash01(i, 4, 88) * 2 - 1) * hw * 0.82)
+        c = ["#e0832e", "#c85a25", "#f2a63a", "#a9411f"][i % 4]
+        g.set(x, y, c)
+        if i % 2 == 0:
+            g.set(x + 1, y, mix(c, "#7a2a1e", 0.35))
+
+
+def draw_campfire(g: Grid) -> None:
+    # glow stones ring
+    stones = [(92, 136), (94, 138), (97, 139), (101, 140), (105, 139), (109, 138), (111, 136), (110, 134), (92, 134)]
+    for i, (sx, sy) in enumerate(stones):
+        g.set(sx, sy, "#4a4d60")
+        g.set(sx + 1, sy, "#6d6f82")
+        g.set(sx, sy + 1, "#2b2d3c")
+        if i % 2 == 0:
+            g.set(sx - 1, sy, "#3a3c4c")
+    # logs
+    for i in range(8):
+        g.set(95 + i, 135 - (1 if i < 4 else 0) + (0 if i < 4 else 0), "#5e3a22" if i < 5 else "#8a5630")
+        g.set(95 + i, 136, "#38200f" if i % 2 else "#4a2b18")
+        g.set(108 - i, 135, "#7a4a28" if i % 2 else "#5a3520")
+        g.set(108 - i, 136, "#3a2212")
+    # flame pixel art (x 94..108, y 121..134)
+    flame = [
+        "........w........",
+        ".......wyw.......",
+        ".......ywy....w..",
+        "......wyyw...wy..",
+        "..w...oyyo..wyy..",
+        ".wy...oyyo..yyo..",
+        ".yyw..oyyow.wyyo.",
+        "wyyywoyyyywyyyyow",
+        "wyyyyoyyyyyyyyyyw",
+        ".oyyyyyyyyyyyyyo.",
+        ".ooyyyyyyyyyyoo..",
+        "..oooyyyyyyooo...",
+        ".rroooyyyyoorr...",
+        "rrrrooooooooorrrr",
+    ]
+    fmap = {
+        "w": "#fff2b0", "y": "#ffc44a", "o": "#f47a26", "r": "#c93a2a",
+    }
+    for j, row in enumerate(flame):
+        y = 121 + j
+        for i, ch in enumerate(row):
+            if ch == ".":
+                continue
+            x = 93 + i
+            col = fmap[ch]
+            # brighter core near the base
+            if ch == "y" and 126 <= y <= 132 and abs(x - 100) <= 2:
+                col = "#ffe07a"
+            g.set(x, y, col)
+    # hot embers above the flame
+    for x, y, c in [(99, 118, "#ffd36a"), (104, 116, "#f47a26"), (107, 119, "#ffc44a"), (95, 120, "#ffc44a"), (102, 114, "#ff9a3a")]:
+        g.set(x, y, c)
+
+
+# ---------------------------------------------------------------------------
+# Big framing trees
+# ---------------------------------------------------------------------------
+
+def draw_left_tree(g: Grid) -> None:
+    # trunk + root flare
+    for y in range(0, H):
+        if y < 56:
+            x1 = 10
+        elif y < 96:
+            x1 = 11 + int((y - 56) / 20)
+        elif y < 120:
+            x1 = 13 + int((y - 96) / 8)
+        else:
+            x1 = int(16 + (y - 120) * 0.72)
+        for x in range(0, x1 + 1):
+            if x >= x1 - 1:
+                col = "#6b402b" if (x + y) % 7 else "#8a5233"
+            elif x >= x1 - 3:
+                col = "#4a2c24"
+            else:
+                col = "#2c1a1e" if (x * 5 + y * 3) % 11 else "#1e1218"
+            g.set(x, y, col)
+    # roots trailing right over the ground
+    for y in range(130, 148):
+        reach = int(18 + (y - 130) * 1.7 + 4 * math.sin(y * 0.6))
+        for x in range(0, reach + 1):
+            if x > reach - 2:
+                col = "#6b402b" if (x + y) % 5 else "#8a5233"
+            elif x > reach - 5:
+                col = "#3a2320"
+            else:
+                col = "#22151a" if (x + y) % 3 else "#180f15"
+            g.set(x, y, col)
+    # bark knots and grooves
+    for y in range(18, 126, 13):
+        g.set(4 + (y // 13) % 3, y, "#120b11")
+        g.set(5 + (y // 13) % 3, y + 1, "#120b11")
+        g.set(7, y + 5, "#543125")
+    # tiny bark highlights
+    for i in range(26):
+        y = 4 + i * 5
+        x = 8 if y < 100 else 12 + (y - 100) // 6
+        g.set(x, y, "#9a6038" if i % 3 else "#c07a44")
+    # canopy
+    clusters = [
+        (10, 26, 15, PAL_DEEP, 301),
+        (6, 10, 16, PAL_RED, 302),
+        (24, 7, 14, PAL_ORANGE, 303),
+        (42, 5, 12, PAL_GOLD, 304),
+        (55, 11, 9, PAL_ORANGE, 305),
+        (16, 22, 12, PAL_ORANGE, 306),
+        (32, 19, 11, PAL_RED, 307),
+        (46, 21, 9, PAL_GOLD, 308),
+        (4, 36, 10, PAL_RED, 309),
+        (21, 33, 8, PAL_ORANGE, 310),
+        (59, 20, 6, PAL_GOLD, 311),
+    ]
+    draw_leaf_clusters(g, clusters)
+    # dark underside near trunk junction
+    for x, y, c in [(8, 30, "#2d1220"), (12, 32, "#451622"), (15, 29, "#551824"), (5, 27, "#2d1220")]:
+        g.set(x, y, c)
+
+
+def draw_right_tree(g: Grid) -> None:
+    for y in range(0, H):
+        if y < 64:
+            x0 = 389
+        elif y < 104:
+            x0 = 387
+        elif y < 124:
+            x0 = 383 - int((y - 104) / 5)
+        else:
+            x0 = int(379 - (y - 124) * 0.8)
+        for x in range(max(0, x0), W):
+            if x <= x0 + 1:
+                col = "#8a5233" if (x + y) % 6 else "#b8703f"
+            elif x <= x0 + 3:
+                col = "#5a3525"
+            else:
+                col = "#2e1c20" if (x * 3 + y * 5) % 13 else "#1e1319"
+            g.set(x, y, col)
+    # roots trailing left over the ground
+    for y in range(132, 149):
+        reach = int(384 - (y - 132) * 2.1 - 4 * math.sin(y * 0.55))
+        for x in range(max(0, reach), W):
+            if x < reach + 2:
+                col = "#8a5233" if (x + y) % 5 else "#b8703f"
+            elif x < reach + 5:
+                col = "#4a2c24"
+            else:
+                col = "#23161b" if (x + y) % 3 else "#170f15"
+            g.set(x, y, col)
+    # grooves
+    for y in range(14, 130, 15):
+        g.set(393, y, "#140c12")
+        g.set(392, y + 1, "#140c12")
+        g.set(390, y + 6, "#6b402b")
+    # canopy (kept above the text block; only x>=386 continues lower on the right edge)
+    clusters = [
+        (397, 10, 15, PAL_RED, 401),
+        (382, 7, 12, PAL_ORANGE, 402),
+        (369, 4, 10, PAL_GOLD, 403),
+        (358, 1, 8, PAL_ORANGE, 404),
+        (394, 26, 11, PAL_DEEP, 405),
+        (382, 20, 8, PAL_GOLD, 406),
+        (397, 40, 9, PAL_ORANGE, 407),
+        (397, 54, 7, PAL_RED, 408),
+    ]
+    draw_leaf_clusters(g, clusters)
+    for x, y, c in [(388, 30, "#451a22"), (390, 34, "#551824"), (394, 33, "#6e2523")]:
+        g.set(x, y, c)
+
+
+def draw_falling_leaves(g: Grid, rng: random.Random) -> None:
+    # static drifting leaves (kept out of the typography block)
+    spots = [
+        (66, 40, "o"), (84, 46, "y"), (120, 64, "r"), (146, 30, "y"), (158, 52, "o"),
+        (64, 58, "r"), (112, 74, "y"), (150, 88, "o"), (90, 100, "y"), (126, 100, "r"),
+        (166, 68, "y"), (172, 34, "o"), (136, 22, "r"), (104, 20, "y"), (74, 98, "o"),
+        (58, 82, "y"), (140, 112, "o"), (78, 116, "r"), (160, 118, "y"),
+        (352, 74, "o"), (374, 88, "y"), (388, 108, "o"), (348, 106, "r"), (330, 66, "y"),
+        (300, 28, "o"), (266, 16, "y"), (238, 14, "r"), (204, 18, "o"),
+        (150, 130, "o"), (176, 128, "r"), (234, 130, "y"), (270, 136, "o"), (310, 142, "r"),
+    ]
+    cols = {"o": "#f0932f", "y": "#ffc857", "r": "#e2582f"}
+    for i, (x, y, k) in enumerate(spots):
+        c = cols[k]
+        c2 = mix(c, "#7a2a1e", 0.35)
+        g.set(x, y, c)
+        if i % 3 == 0:
+            g.set(x + 1, y, c2)
+            g.set(x, y - 1, c2)
+        elif i % 3 == 1:
+            g.set(x + 1, y, c)
+            g.set(x + 1, y + 1, c2)
+        else:
+            g.set(x, y + 1, c)
+            g.set(x - 1, y + 1, c2)
+
+
+# ---------------------------------------------------------------------------
+# Knight sprite (62 x 94)
+# ---------------------------------------------------------------------------
+
+def build_hero_knight_sprite() -> list[list[str | None]]:
+    KW, KH = 62, 94
+    g: list[list[str | None]] = [[None] * KW for _ in range(KH)]
+
+    def put(x: int, y: int, c: str) -> None:
+        if 0 <= x < KW and 0 <= y < KH:
+            g[y][x] = c
+
+    def rect(x0: int, y0: int, x1: int, y1: int, c: str) -> None:
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                put(x, y, c)
+
+    OUT = "#120b17"
+    SDD = "#1f2942"; SD = "#2f3d5c"; SM = "#4a5f88"; SL = "#728ab8"; SH = "#a9bfe3"; SW = "#e8f1ff"
+    WARM = "#e8a057"; WARMI = "#ffd28a"
+    GDD = "#5d3a18"; GD = "#8f5c24"; GM = "#c88f36"; GL = "#f2be50"; GH = "#ffe694"; GW = "#fff9de"
+    RDD = "#3f0d19"; RD = "#5e1222"; RM = "#8d1c30"; RL = "#bd2f43"; RH = "#e95460"; RHI = "#ff8a8a"
+    BD = "#34211a"; BM = "#553526"
+
+    # ---------- CAPE ----------
+    for y in range(36, 86):
+        t = (y - 36) / 50
+        ox = int(round(8 - 3 * t + (1.5 if 62 <= y <= 74 else 0)))
+        ix = int(round(16 + 2 * t))
+        for x in range(ox, ix + 1):
+            if x <= ox + 1:
+                c = RL if y < 60 else RM
+            elif (x - ox) % 5 == 1:
+                c = RD
+            elif (x - ox) % 5 == 2:
+                c = RM
+            else:
+                c = RD if y > 62 else RM
+            put(x, y, c)
+    for x, y in [(7, 86), (9, 87), (11, 85), (13, 87), (15, 85), (17, 86), (8, 88), (14, 88)]:
+        put(x, y, RD)
+    for y in range(36, 88):
+        t = (y - 36) / 52
+        ix = int(round(43 - 1 * t))
+        ox = int(round(52 + 3 * t + (2 if 58 <= y <= 76 else 0)))
+        for x in range(ix, ox + 1):
+            d = x - ix
+            if x >= ox - 1:
+                c = RL if y < 58 else RM
+            elif d % 6 == 2:
+                c = RD
+            elif d % 6 in (3, 4):
+                c = RM
+            else:
+                c = RD if y > 60 else RM
+            put(x, y, c)
+    for x, y in [(54, 88), (56, 87), (58, 88), (51, 87), (53, 86)]:
+        put(x, y, RD)
+
+    # ---------- SHIELD ARM (viewer left) ----------
+    for y in range(38, 50):
+        for x in range(11, 19):
+            c = SL if x <= 13 else SM if x <= 15 else SD
+            put(x, y, c)
+    for y in range(47, 52):
+        for x in range(10, 18):
+            if (x - 14) ** 2 + (y - 49) ** 2 <= 12:
+                put(x, y, GL if y <= 48 and x <= 14 else GM if y <= 50 else GD)
+    for y in range(51, 57):
+        for x in range(13, 22):
+            put(x, y, SM if x < 18 else SL if x == 18 else SM)
+
+    # ---------- LEGS ----------
+    for y in range(60, 84):
+        t = (y - 60) / 24
+        x0 = int(round(19 - 1.0 * t))
+        for x in range(x0, 29):
+            if x == x0:
+                c = SH if y < 72 else SL
+            elif x == x0 + 1:
+                c = SL
+            elif x <= 24:
+                c = SM
+            elif x <= 26:
+                c = SD
+            else:
+                c = SDD
+            put(x, y, c)
+    for y in range(67, 73):
+        for x in range(19, 29):
+            if (x - 24) ** 2 / 26 + (y - 69.5) ** 2 / 7 <= 1.0:
+                put(x, y, GH if y <= 68 and x <= 23 else GL if y <= 69 else GM if y <= 70 else GD)
+                if x == 24 and y == 68:
+                    put(x, y, GW)
+    for y in range(60, 84):
+        t = (y - 60) / 24
+        x1 = int(round(42 + 1.0 * t))
+        for x in range(33, x1 + 1):
+            if x == 33:
+                c = SDD
+            elif x <= 36:
+                c = SD
+            elif x <= 39:
+                c = SM
+            elif x == x1:
+                c = WARM if y > 66 else SL
+            else:
+                c = SL
+            put(x, y, c)
+    for y in range(67, 73):
+        for x in range(32, 42):
+            if (x - 37) ** 2 / 26 + (y - 69.5) ** 2 / 7 <= 1.0:
+                put(x, y, GH if y <= 68 and x <= 36 else GL if y <= 69 else GM if y <= 70 else GD)
+                if x == 37 and y == 68:
+                    put(x, y, GW)
+    for y in (74, 75):
+        for x in range(34, 42):
+            put(x, y, GM if y == 74 else GD)
+
+    # ---------- BOOTS ----------
+    for y in range(82, 89):
+        for x in range(14, 29):
+            if x < 16 and y < 84:
+                continue
+            if x > 28 and y < 84:
+                continue
+            if x < 15 or y == 88:
+                continue
+            if y == 82:
+                c = SL if x < 26 else SM
+            elif y == 83:
+                c = SH if x < 18 else SL if x < 26 else SM
+            elif y == 84:
+                c = SM if x < 24 else SD
+            elif y == 85:
+                c = SD if x < 26 else SDD
+            elif y == 86:
+                c = SM if 14 <= x <= 20 else SD
+            else:
+                c = SDD
+            put(x, y, c)
+    for x, y, c in [(14, 85, GM), (15, 84, GL), (15, 85, GM), (16, 84, GL), (16, 85, GM), (17, 84, GM), (14, 84, GL), (14, 86, GD), (16, 86, GD)]:
+        put(x, y, c)
+    for y in range(82, 89):
+        for x in range(32, 48):
+            if x > 45 and y < 84:
+                continue
+            if x > 46 or y == 88:
+                continue
+            if x < 33 and y > 84:
+                continue
+            if y == 82:
+                c = SM if x < 42 else WARM
+            elif y == 83:
+                c = SL if x < 41 else WARMI if x >= 43 else SM
+            elif y == 84:
+                c = SD if x < 42 else SM
+            elif y == 85:
+                c = SD if x < 42 else SDD
+            elif y == 86:
+                c = SD if x < 44 else SM
+            else:
+                c = SDD
+            put(x, y, c)
+    for x, y, c in [(46, 84, GL), (46, 85, GM), (45, 84, GM), (47, 84, GD), (46, 86, GD)]:
+        put(x, y, c)
+    for x in range(15, 29):
+        put(x, 88, "#0d0a12")
+    for x in range(33, 47):
+        put(x, 88, "#0d0a12")
+
+    # ---------- TABARD ----------
+    for y in range(56, 77):
+        for x in range(24, 38):
+            put(x, y, RM)
+    for x in range(24, 39):
+        put(x, 56, GM)
+        put(x, 57, GD)
+    for y in range(58, 78):
+        left_x = 24 if y < 70 else 24 + (y - 70) // 2
+        right_x = 38 if y < 68 else 38 - (y - 68) // 2
+        for x in range(left_x, right_x + 1):
+            if x in (left_x, right_x):
+                c = GM if y < 66 else GD
+            elif (x - left_x) % 5 == 0:
+                c = RL if y < 66 else RM
+            elif (x - left_x) % 5 == 3:
+                c = RD
+            else:
+                c = RM if y < 70 else RD
+            put(x, y, c)
+    for y in range(60, 72):
+        put(31, y, GL if y < 70 else GM)
+    for x in range(27, 36):
+        put(x, 64, GL if 29 <= x <= 33 else GM)
+    put(31, 59, GM)
+    put(31, 58, GH)
+    for y in range(73, 79):
+        put(31, y, None)
+        if y == 73:
+            put(30, y, None)
+            put(32, y, None)
+        if y >= 76:
+            put(30, y, None)
+            put(32, y, None)
+
+    # ---------- TORSO ----------
+    for y in range(28, 57):
+        t = (y - 28) / 29
+        hw = int(round(11 + 1.5 * t))
+        for x in range(31 - hw, 30 + hw):
+            dx = x - 30
+            if dx < -8:
+                c = SH if y < 44 else SL
+            elif dx < -5:
+                c = SL
+            elif dx < -1:
+                c = SM
+            elif dx <= 1:
+                c = SH if 32 <= y <= 46 else SL
+            elif dx <= 5:
+                c = SM
+            elif dx <= 8:
+                c = SD
+            else:
+                c = WARM if y < 52 else SD
+            put(x, y, c)
+    for y in range(32, 46):
+        put(23, y, SH if y in (34, 35, 40, 41) else SL)
+    for x in range(22, 39):
+        put(x, 29, GL if 25 <= x <= 34 else GM)
+        put(x, 30, GD)
+    for y in range(36, 47):
+        put(30, y, GL if y < 44 else GM)
+    put(30, 35, GH)
+    for x in range(26, 35):
+        put(x, 40, GL if 28 <= x <= 32 else GM)
+    put(27, 39, GM); put(28, 38, GM); put(32, 39, GM); put(33, 38, GM)
+    put(27, 41, GM); put(28, 42, GM); put(32, 41, GM); put(33, 42, GM)
+    for x in range(20, 42):
+        put(x, 54, GD)
+        put(x, 55, GDD)
+    for x in range(23, 39):
+        put(x, 54, GM if x not in (29, 30, 31, 32) else GD)
+        put(x, 55, GM if 29 <= x <= 32 else GD)
+    for x in range(28, 34):
+        put(x, 53, GL)
+        put(x, 54, GH if x == 30 else GL)
+        put(x, 55, GM)
+        put(x, 56, GD)
+
+    # ---------- PAULDRONS ----------
+    def pauldron(cx: int, cy: int, rx: int, ry: int, left: bool) -> None:
+        for y in range(cy - ry, cy + ry + 1):
+            for x in range(cx - rx, cx + rx + 1):
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
+                    v = (y - (cy - ry)) / (2 * ry)
+                    u = (x - cx) / rx
+                    if v < 0.18:
+                        c = SH if not left else SW
+                    elif v < 0.45:
+                        c = SL if u < 0.2 else SM
+                    elif v < 0.72:
+                        c = SM if u < 0.3 else SD
+                    else:
+                        c = SD if u < 0.4 else SDD
+                    put(x, y, c)
+        for x in range(cx - rx, cx + rx + 1):
+            for y in range(cy, cy + ry + 2):
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0 and ((x - cx) / rx) ** 2 + ((y - cy + 1) / ry) ** 2 > 1.0:
+                    put(x, y, GL if x < cx else GM)
+        for x in range(cx - rx + 2, cx + rx - 1):
+            put(x, cy - 1, GL if x < cx + 1 else GD)
+
+    pauldron(18, 33, 9, 7, True)
+    pauldron(43, 33, 9, 7, False)
+    for x, y in [(13, 32), (17, 29), (22, 32), (40, 29), (45, 32), (48, 33)]:
+        put(x, y, GH)
+
+    # ---------- SWORD ARM ----------
+    for y in range(36, 49):
+        for x in range(40, 49):
+            c = SD if x < 42 else SM if x < 45 else SL if x < 47 else SD
+            put(x, y, c)
+    for y in range(45, 51):
+        for x in range(39, 49):
+            if ((x - 44) / 5) ** 2 + ((y - 48) / 3) ** 2 <= 1.0:
+                put(x, y, GL if y <= 46 else GM if y <= 48 else GD)
+    for y in range(49, 56):
+        for x in range(43, 51):
+            put(x, y, SL if x in (44, 45) else SM if x < 48 else SD)
+
+    # ---------- SWORD ----------
+    for y in range(4, 46):
+        put(51, y, SW)
+        put(52, y, SH if y < 24 else SL)
+        put(53, y, SL if y < 24 else SM)
+        put(54, y, SM)
+    put(52, 1, SW); put(53, 1, SH)
+    for y in (2, 3):
+        for x in (51, 52, 53, 54):
+            put(x, y, SW if x == 51 else SH if x in (52, 53) else SL)
+    for y in range(8, 44):
+        if y % 7 in (0, 1, 2):
+            put(52, y, SW)
+    for x in range(45, 59):
+        put(x, 46, GL if x < 54 else GM)
+        put(x, 47, GM if x < 55 else GD)
+    for x, y in [(45, 45), (45, 46), (45, 47), (46, 45), (46, 46), (58, 45), (58, 46), (58, 47), (57, 45), (57, 46)]:
+        put(x, y, GL if y == 45 or x < 54 else GM)
+    for y in range(48, 56):
+        for x in range(51, 54):
+            if y % 2 == 0:
+                c = GD if x == 51 else GM
+            else:
+                c = BD if x == 51 else BM
+            put(x, y, c)
+    for y in range(56, 61):
+        for x in range(49, 56):
+            if ((x - 52.5) / 3.5) ** 2 + ((y - 58) / 3) ** 2 <= 1.0:
+                put(x, y, GH if y <= 57 and x <= 52 else GL if y <= 58 else GM if y <= 59 else GD)
+    put(51, 57, GW)
+
+    # ---------- GAUNTLET ----------
+    for y in range(51, 56):
+        for x in range(45, 53):
+            c = SL if x < 48 else SH if x < 50 else SM
+            put(x, y, c)
+    for y in (51, 53, 55):
+        put(45, y, SD)
+    put(47, 52, SW)
+    for x, y in [(50, 51), (51, 51), (50, 52)]:
+        put(x, y, SL)
+
+    # ---------- HELMET ----------
+    for y in range(6, 29):
+        if y <= 10:
+            hw = [7, 8, 9, 10, 10][y - 6]
+        elif y <= 24:
+            hw = 10
+        else:
+            hw = 10 - (y - 24)
+        for x in range(29 - hw, 30 + hw):
+            dx = x - 29.5
+            if dx < -7:
+                c = SH if y < 22 else SL
+            elif dx < -4.5:
+                c = SL
+            elif dx < -1.5:
+                c = SM
+            elif dx <= 1.5:
+                c = SH if 10 <= y <= 20 else SL
+            elif dx < 4.5:
+                c = SM
+            elif dx < 7:
+                c = SD
+            else:
+                c = WARM if 12 <= y <= 24 else SD
+            put(x, y, c)
+    for x, y in [(24, 8), (25, 7), (26, 7), (27, 7), (28, 7), (23, 9), (24, 8), (25, 8), (26, 8)]:
+        put(x, y, SW if y <= 7 else SH)
+    for y in range(11, 24):
+        put(39, y, WARMI if y in (14, 15, 19, 20) else WARM)
+    for x in range(20, 40):
+        put(x, 12, GL if x < 34 else GM)
+        put(x, 13, GM if x < 30 else GD)
+        put(x, 14, GD)
+    put(29, 12, GH); put(30, 12, GH)
+    put(29, 13, RHI); put(30, 13, RL)
+    put(29, 14, RD); put(30, 14, RD)
+    for x in range(22, 38):
+        put(x, 17, "#160d17")
+        put(x, 18, "#160d17")
+    for x in range(22, 38):
+        put(x, 16, SD if x > 24 else SM)
+        put(x, 19, SL if x > 24 else SM)
+    for x, y, c in [(25, 17, GH), (26, 17, GL), (26, 18, GM), (34, 17, GH), (33, 17, GL), (33, 18, GM)]:
+        put(x, y, c)
+    for y in range(15, 25):
+        put(29, y, SL if y < 21 else SM)
+        put(30, y, SH if y < 20 else SM)
+    for y in range(22, 26):
+        for x in (34, 35, 37):
+            put(x, y, "#1a1018" if y in (23, 24) else SD)
+    for x in range(22, 38):
+        put(x, 26, GD if x < 30 else GDD)
+        if x < 36:
+            put(x, 27, SD)
+    for x in range(26, 34):
+        put(x, 7, GM if x in (27, 32) else GL)
+        put(x, 6, GD)
+    put(29, 6, GH); put(30, 6, GH)
+
+    # ---------- PLUME (sweeps high-left with a tail feather to the right) ----------
+    plume = [
+        # left sweeping crest
+        (17, 2, RM), (18, 2, RH), (19, 2, RH), (20, 2, RL), (21, 2, RM), (22, 2, RD),
+        (15, 3, RD), (16, 3, RM), (17, 3, RH), (18, 3, RL), (19, 3, RH), (20, 3, RL), (21, 3, RM), (22, 3, RM), (23, 3, RD),
+        (14, 4, RD), (15, 4, RM), (16, 4, RL), (17, 4, RH), (18, 4, RL), (19, 4, RL), (20, 4, RM), (21, 4, RM), (22, 4, RD), (23, 4, RM), (24, 4, RD), (25, 4, RD),
+        (14, 5, RD), (15, 5, RM), (16, 5, RL), (17, 5, RL), (18, 5, RH), (19, 5, RL), (20, 5, RM), (21, 5, RM), (22, 5, RD), (23, 5, RM), (24, 5, RL), (25, 5, RM), (26, 5, RD), (27, 5, RD), (28, 5, RD),
+        (16, 6, RD), (17, 6, RM), (18, 6, RL), (19, 6, RL), (20, 6, RM), (21, 6, RM), (22, 6, RD), (23, 6, RM), (24, 6, RL), (25, 6, RH), (26, 6, RL), (27, 6, RM), (28, 6, RD), (29, 6, RD), (30, 6, RD), (31, 6, RD),
+        (20, 7, RD), (21, 7, RD), (22, 7, RM), (23, 7, RL), (24, 7, RH), (25, 7, RL), (26, 7, RL), (27, 7, RM), (28, 7, RM), (29, 7, MD := "#7a1e2e"),
+        (30, 7, RM), (31, 7, RL), (32, 7, RM), (33, 7, RD),
+        (30, 8, RD), (31, 8, RM), (32, 8, RL), (33, 8, RM), (34, 8, RD),
+        # upright tuft behind the socket
+        (29, 5, RL), (30, 5, RH), (31, 5, RL), (32, 5, RM), (33, 5, RD), (30, 4, RM), (31, 4, RL), (32, 4, RH), (33, 4, RL), (34, 4, RM), (35, 4, RD),
+        (31, 3, RD), (32, 3, RM), (33, 3, RL), (34, 3, RH), (35, 3, RL), (36, 3, RM), (37, 3, RD),
+        (33, 2, RM), (34, 2, RL), (35, 2, RH), (36, 2, RL), (37, 2, RM), (38, 2, RD),
+        (35, 1, RD), (36, 1, RM), (37, 1, RL), (38, 1, RM), (39, 1, RD),
+        # trailing tail feather to the right
+        (35, 5, RL), (36, 5, RH), (37, 5, RL), (38, 5, RM), (39, 5, RD),
+        (37, 6, RM), (38, 6, RL), (39, 6, RM), (40, 6, RD), (41, 6, RD),
+        (39, 7, RM), (40, 7, RL), (41, 7, RM), (42, 7, RD), (40, 8, RD), (41, 8, RM), (42, 8, RD),
+        (34, 6, RM), (35, 6, RL), (36, 6, RL), (37, 6, RL), (38, 6, RM), (39, 6, RM), (40, 6, RD),
+        (33, 6, RD), (34, 5, RM), (35, 4, RM),
+        # lower left wisps
+        (13, 4, RD), (14, 3, RD), (15, 2, RD),
+    ]
+    for x, y, c in plume:
+        if x > 30 or (x >= 29 and y < 5):
+            continue
+        put(x, y, c)
+
+    # ---------- SHIELD ----------
+    sx0, sx1, sy0, sy1 = 4, 28, 44, 77
+    scx = (sx0 + sx1) / 2
+    shield_cells = set()
+    for y in range(sy0, sy1 + 1):
+        if y <= sy0 + 13:
+            if y == sy0:
+                a, b = sx0 + 4, sx1 - 4
+            elif y == sy0 + 1:
+                a, b = sx0 + 2, sx1 - 2
+            elif y == sy0 + 2:
+                a, b = sx0 + 1, sx1 - 1
+            else:
+                a, b = sx0, sx1
+        else:
+            t = (y - (sy0 + 13)) / (sy1 - (sy0 + 13))
+            inset = round(13 * t ** 1.55)
+            if y == sy1:
+                a, b = int(scx), int(scx)
+            else:
+                a, b = sx0 + inset, sx1 - inset
+        for x in range(a, b + 1):
+            shield_cells.add((x, y))
+    for (x, y) in shield_cells:
+        edge = any((x + dx, y + dy) not in shield_cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+        if edge:
+            if y <= sy0 + 2 or x <= sx0 + 1:
+                put(x, y, GH)
+            elif x >= sx1 - 1 or y >= sy1 - 5:
+                put(x, y, GD)
+            else:
+                put(x, y, GL if x < scx else GM)
+        else:
+            u = (x - sx0) / (sx1 - sx0)
+            v = (y - sy0) / (sy1 - sy0)
+            if y <= sy0 + 5 or x <= sx0 + 4:
+                c = RL
+            elif u > 0.62 or v > 0.66:
+                c = RD if u > 0.75 or v > 0.78 else RM
+            else:
+                c = RM if (x + y) % 7 else RL
+            if -7 <= (x - sx0) - (y - sy0) <= -2 and 50 <= y <= 62:
+                c = RH if (x + y) % 2 else RL
+            put(x, y, c)
+    for x, y, c in [(9, 45, GW), (10, 44, GH), (11, 44, GH), (12, 44, GH), (13, 44, GW), (5, 48, GH), (4, 50, GH), (4, 51, GL)]:
+        put(x, y, c)
+    for y in range(49, 68):
+        put(16, y, GW if y in (50, 51, 58, 59) else GL if y < 65 else GM)
+        put(17, y, GL if y < 64 else GD)
+    put(16, 68, GM); put(17, 68, GD)
+    for x in range(10, 24):
+        put(x, 56, GL if x < 20 else GM)
+        put(x, 57, GM if x < 21 else GD)
+    put(16, 47, GM); put(17, 47, GD)
+    put(16, 48, GH); put(17, 48, GL)
+    put(16, 49, GM); put(17, 49, GD)
+    for dx, dy in [(0, -1), (0, 1), (-1, 0), (1, 0), (0, 0)]:
+        put(16 + dx, 46 + dy, GH if (dx, dy) == (0, 0) else GL)
+    for x, y in [(8, 46), (24, 46), (6, 58), (26, 58), (10, 70), (22, 70), (16, 75)]:
+        put(x, y, GW if y < 60 else GH)
+
+    # ---------- OUTLINE ----------
+    filled = {(x, y) for y in range(KH) for x in range(KW) if g[y][x] is not None}
+    outline_px = set()
     for x, y in filled:
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 if dx == 0 and dy == 0:
                     continue
                 nx, ny = x + dx, y + dy
-                if 0 <= nx < W and 0 <= ny < H and g[ny][nx] is None:
-                    edge.add((nx, ny))
-    for x, y in edge:
-        g[y][x] = o
+                if 0 <= nx < KW and 0 <= ny < KH and g[ny][nx] is None:
+                    outline_px.add((nx, ny))
+    for x, y in outline_px:
+        g[y][x] = OUT
     return g
 
 
-def composite_sprite(
-    grid: Grid,
-    sprite: list[list[str | None]],
-    origin_x: int,
-    origin_y: int,
-    scale: int,
-) -> None:
-    for sy, row in enumerate(sprite):
-        for sx, col in enumerate(row):
-            if col is None:
-                continue
-            grid.rect(origin_x + sx * scale, origin_y + sy * scale, scale, scale, col)
+def composite_sprite(g: Grid, sprite: list[list[str | None]], ox: int, oy: int) -> None:
+    for y, row in enumerate(sprite):
+        for x, col in enumerate(row):
+            if col is not None:
+                g.set(ox + x, oy + y, col)
+
+
+def draw_knight_shadow(g: Grid, cx: int, cy: int) -> None:
+    for dy in range(-4, 5):
+        for dx in range(-1, 2):
+            half = 36 - abs(dy) * 6 - abs(dx) * 2
+            for x in range(cx - half, cx + half + 1):
+                y = cy + dy
+                if 0 <= y < H:
+                    if (x + y) % 2 == 0 or abs(dy) <= 1:
+                        g.set(x, y, "#060d0e")
+
+
+# ---------------------------------------------------------------------------
+# Typography
+# ---------------------------------------------------------------------------
+
+def draw_text_block(g: Grid) -> None:
+    cx = 282
+    # Kicker
+    kicker = "THE PIXEL KNIGHTHOOD"
+    kw = text_width(kicker, 1)
+    kx = cx - kw // 2
+    ky = 22
+    draw_text(
+        g, kicker, kx, ky, 1,
+        ("#ffe9b0", "#ffe9b0", "#f7d488", "#f7d488", "#e4b45f", "#e4b45f", "#c99246"),
+        outline="#0a0713", shadow="#2b1a2b",
+    )
+    icon = [
+        (0, -3, "#c7933f"), (0, 3, "#c7933f"), (-3, 0, "#c7933f"), (3, 0, "#c7933f"),
+        (0, -2, "#ffe27a"), (0, 2, "#e0a43a"), (-2, 0, "#ffe27a"), (2, 0, "#e0a43a"),
+        (-1, -1, "#ffe27a"), (1, -1, "#ffe27a"), (-1, 1, "#e0a43a"), (1, 1, "#e0a43a"),
+        (0, 0, "#fff6d0"), (0, -1, "#fff6d0"), (-1, 0, "#ffe27a"), (1, 0, "#ffe27a"),
+    ]
+    for icx in (kx - 10, kx + kw + 9):
+        for dx, dy, col in icon:
+            g.set(icx + dx, ky + 3 + dy, col)
+
+    # Big title
+    title = "PARDOFELIS"
+    tw = text_width(title, 3, spacing=2)
+    tx = cx - tw // 2
+    ty = 32
+    title_colors = ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#e7a13a", "#c97f2f")
+    draw_text(
+        g, title, tx, ty, 3, title_colors,
+        spacing=2, outline="#140c1c", outline_ring=1, shadow="#4a1c28", shadow_offset=(1, 2),
+    )
+    # top-row sparkle on the P and S bowl rims is already given by the font gradient
+
+    # Subtitle
+    subtitle = "SOFTWARE BUILDER · CODE KNIGHT"
+    draw_text(
+        g, subtitle, cx, 64, 1,
+        ("#fff4dc", "#f7e7c9", "#f1dcb9", "#f1dcb9", "#e7cfa8", "#e7cfa8", "#d9bc92"),
+        align="center", outline="#0b0814", shadow="#2a1830",
+    )
+
+    # Ornamental rule
+    oy = 77
+    half = 102
+    left_gap, right_gap = cx - 11, cx + 11
+    for x in range(cx - half, cx + half + 1):
+        if left_gap <= x <= right_gap:
+            continue
+        d = abs(x - cx)
+        if d < 22:
+            col = "#ffe27a"
+        elif d < 70:
+            col = "#d9a848"
+        else:
+            col = "#a37435"
+        g.set(x, oy, col)
+        if d < 84 and (x - (cx - half)) % 13 == 0:
+            g.set(x, oy + 1, "#4f3124")
+    g.diamond(cx, oy, 5, "#0b0814")
+    g.diamond(cx, oy, 4, "#c7933f")
+    g.diamond(cx, oy, 3, "#ffe27a")
+    g.diamond(cx, oy, 1, "#fff8d6")
+    g.set(cx - 2, oy - 2, "#fff8d6")
+    for sx in (cx - 13, cx + 13):
+        g.diamond(sx, oy, 1, "#ffe27a")
+
+    # Motto
+    motto = '"TO ACCEPT OR TO SUFFER..."'
+    draw_text(
+        g, motto, cx, 86, 1,
+        ("#ffe7ad", "#ffe7ad", "#f7d488", "#f7d488", "#e8bd70", "#e8bd70", "#d39f52"),
+        align="center", outline="#0b0814", shadow="#2c1930",
+    )
+
+    # Handle plaque
+    px0, py0 = 235, 101
+    px1, py1 = 329, 118
+    draw_plaque(g, px0, py0, px1, py1)
+    draw_crest(g, px0 + 7, py0 + 3)
+    draw_text(
+        g, "@PARDOFEL1S", px0 + 22, py0 + 5, 1,
+        ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#f6bd4d", "#e7a13a"),
+        shadow="#2a1724", shadow_offset=(1, 1),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Assemble
+# ---------------------------------------------------------------------------
+
+def build_hero() -> str:
+    g = Grid(W, H, "#060a1b")
+    paint_sky(g)
+    draw_stars(g)
+    draw_moon(g)
+
+    draw_ridge(
+        g,
+        [(18, 88, 0.56), (64, 95, 0.45), (104, 89, 0.5), (150, 85, 0.48), (176, 93, 0.5),
+         (224, 82, 0.52), (268, 91, 0.45), (310, 84, 0.55), (356, 92, 0.48), (392, 86, 0.55)],
+        109, "#20264a", "#2a3159", "#8f6f8c",
+    )
+    draw_ridge(
+        g,
+        [(8, 97, 0.42), (46, 101, 0.4), (86, 97, 0.36), (160, 99, 0.34), (206, 95, 0.42),
+         (250, 101, 0.4), (294, 96, 0.44), (338, 101, 0.38), (380, 97, 0.42)],
+        115, "#151c35", "#1c2541", "#65506a",
+    )
+    draw_treeline(g)
+    draw_castle_hill(g)
+    draw_hero_castle(g)
+    draw_mid_trees(g)
+    draw_ground(g)
+    draw_path(g)
+    draw_shrubs(g)
+    draw_left_tree(g)
+    draw_right_tree(g)
+
+    rng = random.Random(77)
+    draw_knight_shadow(g, 49, 134)
+    sprite = build_hero_knight_sprite()
+    composite_sprite(g, sprite, 18, 42)
+    draw_campfire(g)
+    draw_falling_leaves(g, rng)
+
+    draw_text_block(g)
+
+    body = [
+        '<g id="scene">',
+        *grid_to_rects(g),
+        "</g>",
+    ]
+    return svg_document(
+        W, H, SCALE, body,
+        "The Pixel Knighthood: Pardofelis",
+        "Original pixel-art autumn dusk scene. An armored knight in a red-plumed helmet holds a sword and a crimson shield "
+        "in an autumn forest clearing with a campfire, falling leaves, and a moonlit castle on a hill. "
+        "Text reads: The Pixel Knighthood, Pardofelis, Software Builder, Code Knight, "
+        "To accept or to suffer, @Pardofel1s.",
+    )
 
 
 def draw_plaque(grid: Grid, x0: int, y0: int, x1: int, y1: int, anchor_bottom: bool = True) -> None:
@@ -1258,223 +1861,6 @@ def diamond_rects(cx: int, cy: int, r: int, color: str) -> list[str]:
                 out.append(f'<rect x="{cx + dx}" y="{cy + dy}" width="1" height="1" fill="{color}"/>')
     return out
 
-
-def build_hero() -> str:
-    g = Grid(BANNER_W, BANNER_H, "#050814")
-    draw_background(g)
-
-    # Moon & halo, then stars, mountains, castle, ground
-    draw_moon(g, 91, 28, 11)
-
-    rng = random.Random(23)
-    reserved_moon = (91, 28, 15)
-    static_stars: list[tuple[int, int, str, bool]] = []
-    # left sky
-    for _ in range(34):
-        x = rng.randint(3, 108)
-        y = rng.randint(2, 88)
-        if (x - reserved_moon[0]) ** 2 + (y - reserved_moon[1]) ** 2 <= (reserved_moon[2] + 2) ** 2:
-            continue
-        static_stars.append((x, y, rng.choice(["#fff0be", "#fff7df", "#a9c8ff", "#d7c4ff"]), rng.random() < 0.18))
-    # top strip above the title block
-    for _ in range(30):
-        x = rng.randint(112, 318)
-        y = rng.randint(2, 13)
-        static_stars.append((x, y, rng.choice(["#fff0be", "#fff7df", "#a9c8ff", "#d7c4ff"]), rng.random() < 0.16))
-
-    for x, y, col, big in static_stars:
-        g.set(x, y, col)
-        if big:
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                g.set(x + dx, y + dy, col if (dx + dy) % 2 == 0 else mix("#0b1026", col, 0.55))
-
-    draw_mountains(g)
-    draw_castle(g)
-    draw_ground(g)
-
-    # Potato knight ground shadow
-    for dy in range(-3, 4):
-        for dx in range(-1, 2):
-            half = 28 - abs(dy) * 4 - abs(dx) * 1
-            if half > 0:
-                for x in range(40 - half, 40 + half + 1):
-                    y = 106 + dy
-                    if (x + y) % 2 == 0 or abs(dy) <= 1:
-                        g.set(x, y, "#05070e")
-
-    sprite = build_potato_knight_sprite()
-    composite_sprite(g, sprite, 6, 24, 2)
-
-    # Divider star/sparkle overlays are not drawn here; handled as animated SVG groups.
-
-    # --- Typography --------------------------------------------------------
-    text_block_x = 112
-    block_w = 195  # width of the big title at scale 3
-
-    # Kicker
-    kicker = "THE PIXEL POTATO"
-    kw = text_width(kicker, 1)
-    kx = text_block_x + (block_w - kw) // 2
-    ky = 15
-    draw_text(
-        g, kicker, kx, ky, 1,
-        ("#ffe9b0", "#ffe9b0", "#f7d488", "#f7d488", "#e4b45f", "#e4b45f", "#c99246"),
-        outline="#0a0713", shadow="#2b1a2b",
-    )
-    # diamonds flanking the kicker
-    for cx in (kx - 9, kx + kw + 8):
-        icon = [
-            (0, -3, "#c7933f"), (0, 3, "#c7933f"), (-3, 0, "#c7933f"), (3, 0, "#c7933f"),
-            (0, -2, "#ffe27a"), (0, 2, "#e0a43a"), (-2, 0, "#ffe27a"), (2, 0, "#e0a43a"),
-            (-1, -1, "#ffe27a"), (1, -1, "#ffe27a"), (-1, 1, "#e0a43a"), (1, 1, "#e0a43a"),
-            (0, 0, "#fff6d0"), (0, -1, "#fff6d0"), (-1, 0, "#ffe27a"), (1, 0, "#ffe27a"),
-        ]
-        for dx, dy, col in icon:
-            g.set(cx + dx, ky + 3 + dy, col)
-
-    # Big title: PARDOFELIS
-    title = "PARDOFELIS"
-    title_colors = ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#e7a13a", "#c97f2f")
-    title_w = text_width(title, 3)
-    title_x = text_block_x + (block_w - title_w) // 2
-    draw_text(
-        g, title, title_x, 27, 3, title_colors,
-        outline="#100a1b", outline_ring=1, shadow="#3a1a2d", shadow_offset=(1, 2),
-    )
-    # subtle dark reflection line under the title for readability
-    g.hline(51, title_x + 2, title_x + title_w - 3, "#2a1730")
-    g.hline(52, title_x + 12, title_x + title_w - 13, "#21142a")
-
-    # Subtitle
-    subtitle = "SOFTWARE BUILDER · CODE KNIGHT"
-    draw_text(
-        g, subtitle, text_block_x + block_w // 2, 55, 1,
-        ("#fff4dc", "#f7e7c9", "#f1dcb9", "#f1dcb9", "#e7cfa8", "#e7cfa8", "#d9bc92"),
-        align="center", outline="#0b0814", shadow="#2a1830",
-    )
-
-    # Ornamental rule with center diamond
-    oy = 67
-    for x in range(text_block_x, text_block_x + block_w):
-        if x < 190:
-            col = "#c7933f" if x < 176 else "#ffe27a"
-            g.set(x, oy, col)
-            if x in range(text_block_x + 4, 183, 12):
-                g.set(x, oy + 1, "#5a3a2a")
-        elif x > 224:
-            col = "#ffe27a" if x < 238 else "#c7933f"
-            g.set(x, oy, col)
-            if x in range(238, text_block_x + block_w - 3, 12):
-                g.set(x, oy + 1, "#5a3a2a")
-    cx = text_block_x + block_w // 2
-    g.diamond(cx, oy, 5, "#0b0814")
-    g.diamond(cx, oy, 4, "#c7933f")
-    g.diamond(cx, oy, 3, "#ffe27a")
-    g.diamond(cx, oy, 1, "#fff8d6")
-    g.set(cx - 2, oy - 2, "#fff8d6")
-    # tiny side diamonds
-    for sx in (cx - 11, cx + 11):
-        g.diamond(sx, oy, 1, "#ffe27a")
-    # small line shadows
-    for x in range(text_block_x + 4, 190):
-        g.set(x, oy + 1, "#3f2a2a")
-    for x in range(226, text_block_x + block_w - 3):
-        g.set(x, oy + 1, "#3f2a2a")
-
-    # Motto
-    motto = '"TO ACCEPT OR TO SUFFER..."'
-    draw_text(
-        g, motto, text_block_x + block_w // 2, 76, 1,
-        ("#ffe7ad", "#ffe7ad", "#f7d488", "#f7d488", "#e8bd70", "#e8bd70", "#d39f52"),
-        align="center", outline="#0b0814", shadow="#2c1930",
-    )
-
-    # Handle plaque
-    px0, py0, px1, py1 = 106, 87, 204, 102
-    draw_plaque(g, px0, py0, px1, py1)
-    draw_crest(g, px0 + 6, py0 + 3)
-    draw_text(
-        g, "@PARDOFEL1S", px0 + 18, py0 + 5, 1,
-        ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#f6bd4d", "#e7a13a"),
-        shadow="#2a1724", shadow_offset=(1, 1),
-    )
-    body = [
-        '<g id="scene">',
-        *grid_to_rects(g),
-        "</g>",
-    ]
-
-    # Animated overlays (SMIL, no scripts)
-    overlays = ['<g id="twinkling-stars">']
-    twinkles = [
-        (18, 12, "#fff0be", 2.8, 0.2, True),
-        (52, 7, "#fff7df", 3.4, 1.1, False),
-        (72, 20, "#c7dcff", 2.5, 0.7, False),
-        (126, 7, "#ffe7ad", 3.0, 1.8, True),
-        (171, 6, "#bfd4ff", 2.7, 0.4, False),
-        (214, 9, "#fff0be", 3.6, 2.2, True),
-        (260, 6, "#ffe7ad", 2.9, 1.4, False),
-        (301, 10, "#c7dcff", 3.1, 0.9, False),
-        (96, 7, "#fff7df", 2.6, 2.5, False),
-        (145, 10, "#fff0be", 3.2, 1.0, False),
-    ]
-    for i, (x, y, col, dur, begin, big) in enumerate(twinkles):
-        parts = [f'<rect x="{x}" y="{y}" width="1" height="1" fill="{col}"/>']
-        if big:
-            parts += [
-                f'<rect x="{x - 1}" y="{y}" width="1" height="1" fill="{col}"/>',
-                f'<rect x="{x + 1}" y="{y}" width="1" height="1" fill="{col}"/>',
-                f'<rect x="{x}" y="{y - 1}" width="1" height="1" fill="{col}"/>',
-                f'<rect x="{x}" y="{y + 1}" width="1" height="1" fill="{col}"/>',
-                f'<rect x="{x - 2}" y="{y}" width="1" height="1" fill="{mix(col, "#16204a", 0.5)}"/>',
-                f'<rect x="{x + 2}" y="{y}" width="1" height="1" fill="{mix(col, "#16204a", 0.5)}"/>',
-            ]
-        overlays.append(f'  <g opacity="1">')
-        overlays.extend("    " + p for p in parts)
-        overlays.append(
-            f'    <animate attributeName="opacity" values="1;0.25;1" dur="{dur}s" '
-            f'begin="{begin}s" repeatCount="indefinite"/>'
-        )
-        overlays.append("  </g>")
-    overlays.append("</g>")
-
-    # Sword glint near the blade tip (logical coordinates derived from sprite placement)
-    gx, gy = 6 + 29 * 2, 24 + 3 * 2
-    overlays += [
-        '<g id="sword-glint" opacity="0.8">',
-        f'  <rect x="{gx}" y="{gy - 4}" width="1" height="9" fill="#fff7d6"/>',
-        f'  <rect x="{gx - 4}" y="{gy}" width="9" height="1" fill="#fff7d6"/>',
-        f'  <rect x="{gx - 1}" y="{gy - 1}" width="3" height="3" fill="#ffe58a"/>',
-        f'  <rect x="{gx}" y="{gy}" width="1" height="1" fill="#ffffff"/>',
-        '  <animate attributeName="opacity" values="0.15;1;0.25;0.85;0.15" dur="4.8s" begin="0.8s" repeatCount="indefinite"/>',
-        "</g>",
-    ]
-
-    # Soft torch-like window flicker near the spire glow
-    overlays += [
-        '<g id="castle-window-shimmer" opacity="0.0">',
-        '  <rect x="90" y="65" width="2" height="4" fill="#ffe89a"/>',
-        '  <animate attributeName="opacity" values="0;0.55;0;0.35;0" dur="3.8s" begin="0.4s" repeatCount="indefinite"/>',
-        "</g>",
-    ]
-
-    body += overlays
-    return svg_document(
-        BANNER_W,
-        BANNER_H,
-        BANNER_SCALE,
-        body,
-        "The Pixel Potato: Pardofelis",
-        "Original pixel-art night scene. A smiling golden potato knight in a red-plumed steel helmet "
-        "holds a sword and a crimson shield beside a moonlit castle. "
-        "Text reads: The Pixel Potato, Pardofelis, Software Builder, Code Knight, "
-        "To accept or to suffer, @Pardofel1s.",
-    )
-
-
-# ---------------------------------------------------------------------------
-# Divider
-# ---------------------------------------------------------------------------
 
 def build_divider() -> str:
     W, H, SCALE = 320, 16, 5

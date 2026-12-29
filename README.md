@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero.svg" width="100%" alt="The Pixel Potato: Pardofelis, software builder and code knight, as a smiling pixel-art potato knight with a red-plumed helmet, sword and shield beside a moonlit castle. Motto: To accept or to suffer.">
+  <img src="assets/hero.svg" width="100%" alt="The Pixel Knighthood: Pardofelis, software builder and code knight, standing in a moonlit autumn forest glade with a castle, campfire and falling leaves. Motto: To accept or to suffer.">
 </p>
 
 <p align="center">
