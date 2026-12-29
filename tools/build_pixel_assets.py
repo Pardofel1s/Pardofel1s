@@ -995,6 +995,188 @@ def build_knight_sprite() -> list[list[str | None]]:
     return g
 
 
+def build_potato_knight_sprite() -> list[list[str | None]]:
+    """Return a 34x42 original pixel potato knight, with transparent cells as None."""
+
+    W, H = 34, 42
+    g: list[list[str | None]] = [[None] * W for _ in range(H)]
+
+    def put(x: int, y: int, col: str) -> None:
+        if 0 <= x < W and 0 <= y < H:
+            g[y][x] = col
+
+    def fill(x0: int, y0: int, x1: int, y1: int, col: str) -> None:
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                put(x, y, col)
+
+    # Palette
+    o = "#160b08"
+    PH, PL, PM, PB = "#ffe9ae", "#f6cf7e", "#e5aa52", "#c98a3e"
+    PD, PX = "#a1652c", "#70401d"
+    RED, RH, RD = "#b3263c", "#e44554", "#7c172a"
+    G, GM, GD = "#ffe27a", "#d3a13c", "#8a5a24"
+    SH, SL, SM, SD, SDD = "#eef4ff", "#a8b9dc", "#6f80aa", "#3e4b71", "#232b46"
+    BOOT, BHI, BSOLE = "#4a2b19", "#7d4a27", "#1b0d08"
+    LEAF, LHI, LD = "#5fae4a", "#9be36a", "#2f6b32"
+
+    # Lumpy potato body, golden with top-left light and lower-right shade
+    body: set[tuple[int, int]] = set()
+    for y in range(8, H):
+        for x in range(W):
+            lumpy = (
+                ((x - 15.5) / 10.7) ** 2 + ((y - 25.5) / 15.3) ** 2 <= 1.0
+                or ((x - 18.0) / 6.8) ** 2 + ((y - 15.0) / 8.0) ** 2 <= 1.0
+                or ((x - 11.5) / 7.1) ** 2 + ((y - 29.5) / 10.0) ** 2 <= 1.0
+                or ((x - 21.0) / 6.6) ** 2 + ((y - 29.0) / 9.5) ** 2 <= 1.0
+            )
+            if not lumpy:
+                continue
+            body.add((x, y))
+            v = -0.55 * (x - 15.5) / 10.7 - 0.78 * (y - 25.5) / 15.3
+            v += (((x * 7 + y * 13) % 5) - 2) * 0.025
+            col = PH if v > 0.58 else PL if v > 0.26 else PM if v > -0.10 else PB if v > -0.48 else PD if v > -0.84 else PX
+            put(x, y, col)
+
+    # Spots, speckles and a green sprout on the upper-right shoulder
+    for x, y, col in (
+        (22, 15, PD), (23, 15, PD), (22, 16, "#8a5324"), (8, 22, PD), (9, 22, "#8a5324"),
+        (24, 28, "#8a5324"), (25, 28, PD), (24, 29, PD), (11, 35, "#8a5324"), (12, 35, PD),
+        (11, 36, "#8a5324"), (18, 36, "#8a5324"), (19, 36, PD), (6, 31, PD), (23, 21, "#8a5324"),
+        (20, 33, "#8a5324"), (12, 13, "#fff0bd"), (13, 12, "#fff0bd"), (7, 27, PL), (23, 24, PL),
+        (9, 33, PL), (15, 34, PL),
+    ):
+        if (x, y) in body:
+            put(x, y, col)
+    for x, y, col in (
+        (24, 13, LD), (25, 12, LD), (25, 11, LEAF), (26, 10, LEAF), (27, 10, LHI),
+        (26, 11, LHI), (27, 11, LEAF), (25, 10, LD), (26, 9, LEAF), (27, 9, LHI),
+        (24, 12, LD), (28, 10, LD), (28, 11, LD), (26, 12, LD), (27, 12, LD),
+    ):
+        put(x, y, col)
+
+    # Boots
+    for x0, y0, x1, y1, col in (
+        (10, 39, 14, 39, BHI), (9, 40, 15, 40, BOOT), (8, 41, 15, 41, BSOLE),
+        (20, 39, 24, 39, BHI), (19, 40, 25, 40, BOOT), (19, 41, 26, 41, BSOLE),
+    ):
+        fill(x0, y0, x1, y1, col)
+
+    # Face: big dark eyes with white glints, warm cheeks and a small smile
+    for ex in (10, 19):
+        fill(ex, 18, ex + 2, 21, "#20120a")
+        put(ex, 18, "#fff8e8")
+        put(ex, 19, "#fff8e8")
+        put(ex + 2, 21, "#5a3018")
+    for x, y in ((7, 24), (8, 24), (23, 24), (24, 24)):
+        put(x, y, "#e2854b")
+    for x, y in ((13, 25), (14, 26), (15, 26), (16, 26), (17, 26), (18, 25)):
+        put(x, y, "#2a130a")
+
+    # Sword on the viewer's right: pointed blade, gold crossguard, wrapped grip, pommel
+    for y in range(4, 21):
+        put(29, y, SH if y < 19 else SL)
+        put(30, y, SL if y < 19 else SM)
+    put(29, 3, SH)
+    for x in range(26, 34):
+        put(x, 21, G)
+        put(x, 22, GD)
+    put(29, 21, GM)
+    put(30, 21, GM)
+    put(29, 22, GM)
+    put(30, 22, GM)
+    for y in range(23, 28):
+        put(29, y, GM if y % 2 == 0 else "#6b431f")
+        put(30, y, GD)
+    for x in range(28, 32):
+        put(x, 28, G)
+        put(x, 29, GD)
+    put(29, 28, "#fff3c2")
+
+    # Heater shield on the viewer's left, clear of the smile, with a tiny gold sword
+    shield_rows = {
+        24: (3, 9), 25: (1, 11), 26: (0, 12), 27: (0, 12), 28: (0, 12), 29: (0, 12),
+        30: (0, 12), 31: (0, 12), 32: (0, 11), 33: (1, 11), 34: (2, 10), 35: (3, 9), 36: (5, 7),
+    }
+    cells = {(x, y) for y, (a, b) in shield_rows.items() for x in range(a, b + 1)}
+    for y, (a, b) in shield_rows.items():
+        for x in range(a, b + 1):
+            edge = any((x + dx, y + dy) not in cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            if edge:
+                col = G if y <= 26 or x <= 2 else GM if x >= 10 or y >= 33 else GD
+            elif y <= 28 and x <= 5:
+                col = RH
+            elif x >= 9 or y >= 31:
+                col = RD
+            else:
+                col = RED
+            put(x, y, col)
+    for y in range(27, 33):
+        put(6, y, G if y < 32 else GM)
+    for x in range(4, 9):
+        put(x, 30, G if 5 <= x <= 7 else GM)
+    put(6, 33, GM)
+    put(5, 26, GM)
+    put(6, 26, G)
+    put(7, 26, GM)
+
+    # Gauntlets and short arms holding the shield and the sword
+    fill(12, 29, 14, 30, BHI)
+    fill(12, 31, 14, 31, BOOT)
+    fill(27, 24, 30, 26, BHI)
+    fill(27, 26, 30, 26, BOOT)
+    fill(24, 25, 27, 26, PM)
+    fill(24, 26, 25, 26, PB)
+
+    # Steel helmet with gold brim, red gem and curly red plume
+    for y in range(H):
+        for x in range(W):
+            if ((x - 15.5) / 6.9) ** 2 + ((y - 8.4) / 6.0) ** 2 > 1.0 or y > 9:
+                continue
+            nx = (x - 15.5) / 6.9
+            col = SH if -0.55 < nx < -0.30 and y < 8 else SL if nx < -0.15 else SM if nx < 0.42 else SD
+            put(x, y, col)
+    for x, y, col in ((20, 8, SDD), (21, 8, SDD), (20, 7, SD), (11, 8, SL), (12, 5, SH)):
+        put(x, y, col)
+    for x in range(8, 24):
+        put(x, 9, G if x < 18 else GM)
+        put(x, 10, GD)
+    for x in range(15, 17):
+        put(x, 9, "#fff3c2")
+        put(x, 10, RED)
+        put(x, 11, RD)
+    for y in range(10, 13):
+        put(8, y, SL)
+        put(9, y, SM)
+        put(22, y, SD)
+        put(23, y, SDD)
+    for x, y, col in (
+        (14, 3, RED), (15, 2, RH), (16, 2, RH), (16, 1, RH), (17, 1, RH), (18, 1, RED),
+        (19, 2, RH), (20, 2, RED), (21, 3, RED), (22, 4, RED), (22, 5, RD), (21, 4, RD),
+        (20, 3, RD), (19, 3, RD), (18, 2, RED), (17, 2, RED), (15, 3, RD), (18, 0, RED),
+        (19, 1, RH), (17, 0, RH),
+    ):
+        put(x, y, col)
+    put(14, 2, GM)
+    put(15, 2, G)
+    put(16, 2, GM)
+
+    # 8-neighbour silhouette outline
+    filled = [(x, y) for y in range(H) for x in range(W) if g[y][x] is not None]
+    edge: set[tuple[int, int]] = set()
+    for x, y in filled:
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < W and 0 <= ny < H and g[ny][nx] is None:
+                    edge.add((nx, ny))
+    for x, y in edge:
+        g[y][x] = o
+    return g
+
+
 def composite_sprite(
     grid: Grid,
     sprite: list[list[str | None]],
@@ -1110,18 +1292,18 @@ def build_hero() -> str:
     draw_castle(g)
     draw_ground(g)
 
-    # Knight ground shadow
+    # Potato knight ground shadow
     for dy in range(-3, 4):
         for dx in range(-1, 2):
-            half = 26 - abs(dy) * 4 - abs(dx) * 1
+            half = 28 - abs(dy) * 4 - abs(dx) * 1
             if half > 0:
                 for x in range(40 - half, 40 + half + 1):
                     y = 106 + dy
                     if (x + y) % 2 == 0 or abs(dy) <= 1:
                         g.set(x, y, "#05070e")
 
-    sprite = build_knight_sprite()
-    composite_sprite(g, sprite, 10, 24, 2)
+    sprite = build_potato_knight_sprite()
+    composite_sprite(g, sprite, 6, 24, 2)
 
     # Divider star/sparkle overlays are not drawn here; handled as animated SVG groups.
 
@@ -1130,7 +1312,7 @@ def build_hero() -> str:
     block_w = 195  # width of the big title at scale 3
 
     # Kicker
-    kicker = "THE PIXEL KNIGHTHOOD"
+    kicker = "THE PIXEL POTATO"
     kw = text_width(kicker, 1)
     kx = text_block_x + (block_w - kw) // 2
     ky = 15
@@ -1150,16 +1332,18 @@ def build_hero() -> str:
         for dx, dy, col in icon:
             g.set(cx + dx, ky + 3 + dy, col)
 
-    # Big title: PARDONFELIS
-    title = "PARDONFELIS"
+    # Big title: PARDOFELIS
+    title = "PARDOFELIS"
     title_colors = ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#e7a13a", "#c97f2f")
+    title_w = text_width(title, 3)
+    title_x = text_block_x + (block_w - title_w) // 2
     draw_text(
-        g, title, text_block_x, 27, 3, title_colors,
+        g, title, title_x, 27, 3, title_colors,
         outline="#100a1b", outline_ring=1, shadow="#3a1a2d", shadow_offset=(1, 2),
     )
     # subtle dark reflection line under the title for readability
-    g.hline(51, text_block_x + 2, text_block_x + block_w - 3, "#2a1730")
-    g.hline(52, text_block_x + 12, text_block_x + block_w - 13, "#21142a")
+    g.hline(51, title_x + 2, title_x + title_w - 3, "#2a1730")
+    g.hline(52, title_x + 12, title_x + title_w - 13, "#21142a")
 
     # Subtitle
     subtitle = "SOFTWARE BUILDER · CODE KNIGHT"
@@ -1210,15 +1394,10 @@ def build_hero() -> str:
     draw_plaque(g, px0, py0, px1, py1)
     draw_crest(g, px0 + 6, py0 + 3)
     draw_text(
-        g, "@PARDONFEL1S", px0 + 21, py0 + 5, 1,
+        g, "@PARDOFEL1S", px0 + 18, py0 + 5, 1,
         ("#fff8d6", "#fff3c2", "#ffe58a", "#ffd768", "#f6bd4d", "#f6bd4d", "#e7a13a"),
         shadow="#2a1724", shadow_offset=(1, 1),
     )
-    # three tiny status dots, purely ornamental, in the plaque
-    for i, col in enumerate(("#b92b44", "#dfa43a", "#3a7759")):
-        g.rect(px1 - 15 + i * 4, py0 + 8, 2, 2, col)
-    g.set(px1 - 15, py0 + 8, "#ef5160")
-
     body = [
         '<g id="scene">',
         *grid_to_rects(g),
@@ -1260,7 +1439,7 @@ def build_hero() -> str:
     overlays.append("</g>")
 
     # Sword glint near the blade tip (logical coordinates derived from sprite placement)
-    gx, gy = 10 + 25 * 2, 24 + 5 * 2
+    gx, gy = 6 + 29 * 2, 24 + 3 * 2
     overlays += [
         '<g id="sword-glint" opacity="0.8">',
         f'  <rect x="{gx}" y="{gy - 4}" width="1" height="9" fill="#fff7d6"/>',
@@ -1285,9 +1464,10 @@ def build_hero() -> str:
         BANNER_H,
         BANNER_SCALE,
         body,
-        "The Pixel Knighthood: Sir Pardonfelis",
-        "Original pixel-art night scene. An armored knight rests a sword beside a moonlit castle. "
-        "Text reads: The Pixel Knighthood, Pardonfelis, Software Builder, Code Knight, "
+        "The Pixel Potato: Pardofelis",
+        "Original pixel-art night scene. A smiling golden potato knight in a red-plumed steel helmet "
+        "holds a sword and a crimson shield beside a moonlit castle. "
+        "Text reads: The Pixel Potato, Pardofelis, Software Builder, Code Knight, "
         "To accept or to suffer, @Pardofel1s.",
     )
 
